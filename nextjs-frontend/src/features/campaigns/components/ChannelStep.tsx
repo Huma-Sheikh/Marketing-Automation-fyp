@@ -20,7 +20,7 @@ export function ChannelStep({ wizard }: { wizard: CampaignWizard }) {
       />
 
       <label className="block text-xs text-mist-500 font-body mt-5 mb-2">Channel</label>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {CAMPAIGN_TYPES.map((t) => {
           const active = form.type === t.id;
           return (
@@ -34,7 +34,7 @@ export function ChannelStep({ wizard }: { wizard: CampaignWizard }) {
             >
               <div className="flex items-center gap-2 mb-1">
                 <span className="text-lg">{t.icon}</span>
-                <span className="font-display font-semibold text-sm" style={{ color: active ? t.color : "#C4D2F5" }}>
+                <span className="font-display font-semibold text-sm" style={{ color: active ? t.color : "#2E4E63" }}>
                   {t.label}
                 </span>
               </div>

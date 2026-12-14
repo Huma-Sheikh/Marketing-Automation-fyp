@@ -1,9 +1,8 @@
-import { Controller, Post, Query, Res, Body, Logger } from '@nestjs/common';
+import { Controller, ForbiddenException, Logger, Post, Req, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Response } from 'express';
+import { Request, Response } from 'express';
 import { escapeXml } from '../../common/utils/escape.util';
 import { CallingService } from './calling.service';
-import { MEDIA_STREAM_PATH } from './twilio-media-stream.server';
 
 /** Fields of Twilio's status callback that we read. Twilio posts form-encoded data with many more. */
 interface TwilioStatusCallback {
@@ -15,7 +14,9 @@ interface TwilioStatusCallback {
 /**
  * Public webhooks Twilio calls while placing a call: the TwiML that connects
  * the media stream, and the status callback. Not JWT-guarded, since Twilio
- * cannot authenticate as a tenant.
+ * cannot authenticate as a tenant — instead every request must carry a valid
+ * X-Twilio-Signature (see CallingService.isValidTwilioWebhook), so nobody else
+ * can rewrite call/lead statuses or open media streams on our compute.
  */
 @Controller('twiml')
 export class TwimlController {
@@ -27,58 +28,65 @@ export class TwimlController {
   ) {}
 
   /**
-   * Build the `wss://host/audio-stream` URL Twilio should dial.
-   *
-   * The previous implementation did `BASE_URL.replace('https://', '')`, which
-   * produced `wss://http://localhost/audio-stream` for any http BASE_URL and
-   * silently dropped the port. Parsing the URL properly keeps the host *and*
-   * port, which matters because Twilio needs a publicly reachable address
-   * (an ngrok/tunnel host in development).
+   * The exact URL Twilio requested, as Twilio signed it. Built from BASE_URL
+   * (the public host Twilio was given) rather than the Host header, which a
+   * tunnel or reverse proxy rewrites.
    */
-  private streamUrl(): string {
-    const base = this.config.get('BASE_URL', 'http://localhost:3001');
-    try {
-      return `wss://${new URL(base).host}${MEDIA_STREAM_PATH}`;
-    } catch {
-      this.logger.error(`BASE_URL is not a valid URL: "${base}"`);
-      return `wss://localhost${MEDIA_STREAM_PATH}`;
+  private signedUrl(req: Request): string {
+    const base = String(this.config.get('BASE_URL', 'http://localhost:3001')).replace(/\/+$/, '');
+    return `${base}${req.originalUrl}`;
+  }
+
+  private async assertFromTwilio(req: Request) {
+    const ok = await this.callingService.isValidTwilioWebhook(
+      req.header('x-twilio-signature'), this.signedUrl(req), (req.body ?? {}) as Record<string, any>,
+    );
+    if (!ok) {
+      this.logger.warn(`Rejected unsigned/forged Twilio webhook on ${req.originalUrl}`);
+      throw new ForbiddenException('Invalid Twilio signature');
     }
   }
 
-  @Post('outbound')
-  handleOutbound(
-    @Query('leadId') leadId: string,
-    @Query('campaignId') campaignId: string,
-    @Res() res: Response,
-  ) {
-    const twiml = `<?xml version="1.0" encoding="UTF-8"?>
+  private streamTwiml(leadId?: string, campaignId?: string): string {
+    const params: Array<[string, string]> = [
+      ['token', this.callingService.streamToken(leadId, campaignId)],
+      ...(leadId ? [['leadId', leadId] as [string, string]] : []),
+      ...(campaignId ? [['campaignId', campaignId] as [string, string]] : []),
+    ];
+    const parameterXml = params
+      .map(([name, value]) => `      <Parameter name="${name}" value="${escapeXml(value)}"/>`)
+      .join('\n');
+    return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Connect>
-    <Stream url="${this.streamUrl()}">
-      <Parameter name="leadId" value="${escapeXml(leadId)}"/>
-      <Parameter name="campaignId" value="${escapeXml(campaignId)}"/>
+    <Stream url="${this.callingService.streamUrl()}">
+${parameterXml}
     </Stream>
   </Connect>
 </Response>`;
-    res.type('text/xml').send(twiml);
+  }
+
+  @Post('outbound')
+  async handleOutbound(@Req() req: Request, @Res() res: Response) {
+    await this.assertFromTwilio(req);
+    const leadId = typeof req.query.leadId === 'string' ? req.query.leadId : undefined;
+    const campaignId = typeof req.query.campaignId === 'string' ? req.query.campaignId : undefined;
+    res.type('text/xml').send(this.streamTwiml(leadId, campaignId));
   }
 
   @Post('inbound')
-  handleInbound(@Res() res: Response) {
-    const twiml = `<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Connect>
-    <Stream url="${this.streamUrl()}"/>
-  </Connect>
-</Response>`;
-    res.type('text/xml').send(twiml);
+  async handleInbound(@Req() req: Request, @Res() res: Response) {
+    await this.assertFromTwilio(req);
+    res.type('text/xml').send(this.streamTwiml());
   }
 
   @Post('status')
-  async handleStatus(@Body() body: TwilioStatusCallback) {
-    const duration = body?.CallDuration ? Number(body.CallDuration) : undefined;
-    this.logger.log(`Call ${body?.CallSid}: ${body?.CallStatus} (${duration ?? 0}s)`);
-    await this.callingService.recordStatusCallback(body?.CallSid, body?.CallStatus, duration);
+  async handleStatus(@Req() req: Request) {
+    await this.assertFromTwilio(req);
+    const body = (req.body ?? {}) as TwilioStatusCallback;
+    const duration = body.CallDuration ? Number(body.CallDuration) : undefined;
+    this.logger.log(`Call ${body.CallSid}: ${body.CallStatus} (${duration ?? 0}s)`);
+    await this.callingService.recordStatusCallback(body.CallSid, body.CallStatus, duration);
     return { received: true };
   }
 }

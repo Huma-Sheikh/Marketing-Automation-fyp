@@ -26,3 +26,6 @@ coverage/
 *.gguf
 *.joblib
 *.bin
+
+# cloudflared.exe downloaded by scripts/start-demo.ps1
+tools/

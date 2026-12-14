@@ -17,5 +17,13 @@ export class Lead {
   @Column({ type: 'float', default: 0 }) score: number;
   @Column({ default: 'new' }) status: string;
   @Column({ type: 'jsonb', nullable: true }) rawData: object;
+  /**
+   * What the AI captured on calls with this lead, keyed by the campaign's
+   * collect fields: { budget: { label: 'Budget', value: '...' }, ... }.
+   * Merged across calls; a later call only overwrites a field it actually learnt.
+   */
+  @Column({ type: 'jsonb', nullable: true }) callData: Record<string, { label: string; value: string }>;
+  @Column({ type: 'text', nullable: true }) lastCallSummary: string;
+  @Column({ type: 'timestamptz', nullable: true }) lastCalledAt: Date;
   @CreateDateColumn() createdAt: Date;
 }

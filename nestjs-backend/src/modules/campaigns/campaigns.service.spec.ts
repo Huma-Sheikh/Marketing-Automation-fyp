@@ -1,11 +1,17 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { CampaignsService } from './campaigns.service';
+import { CampaignsService, isDemoLead } from './campaigns.service';
 import { Campaign } from '../../database/entities/campaign.entity';
 import { Lead } from '../../database/entities/lead.entity';
 import { getQueueToken } from '@nestjs/bull';
 import { CallingService } from '../calling/calling.service';
+import { CompanyProfileService } from '../company-profile/company-profile.service';
+import { ConfigService } from '@nestjs/config';
+import { PhoneNumbersService } from '../phone-numbers/phone-numbers.service';
+
+const configValues: Record<string, string> = {};
+const mockConfig = { get: jest.fn((key: string) => configValues[key]) };
 
 const mockCampaignRepo = {
   create: jest.fn(),
@@ -18,13 +24,25 @@ const mockCampaignRepo = {
 
 const mockLeadRepo = {
   find: jest.fn(),
+  findOne: jest.fn(),
+};
+
+const mockCompanyProfiles = {
+  assertReadyToCall: jest.fn(),
 };
 
 const mockCallingService = {
+  prepareCallScript: jest.fn(),
+  draftCampaignScript: jest.fn(),
+  draftCampaignContent: jest.fn(),
   startCampaignCalls: jest.fn(),
   stopCampaign: jest.fn(),
   assertCallerNumberUsable: jest.fn(),
   getActiveCallCount: jest.fn().mockReturnValue(0),
+};
+
+const mockPhoneNumbers = {
+  resolveSmsRoute: jest.fn(),
 };
 
 const makeQueue = () => ({
@@ -48,6 +66,9 @@ describe('CampaignsService', () => {
         { provide: getRepositoryToken(Campaign), useValue: mockCampaignRepo },
         { provide: getRepositoryToken(Lead), useValue: mockLeadRepo },
         { provide: CallingService, useValue: mockCallingService },
+        { provide: CompanyProfileService, useValue: mockCompanyProfiles },
+        { provide: ConfigService, useValue: mockConfig },
+        { provide: PhoneNumbersService, useValue: mockPhoneNumbers },
         { provide: getQueueToken('email'), useValue: mockEmailQueue },
         { provide: getQueueToken('sms'), useValue: mockSmsQueue },
       ],
@@ -55,6 +76,9 @@ describe('CampaignsService', () => {
 
     service = module.get<CampaignsService>(CampaignsService);
     jest.clearAllMocks();
+    // No other campaigns by default, so no lead is claimed elsewhere.
+    mockCampaignRepo.find.mockResolvedValue([]);
+    mockPhoneNumbers.resolveSmsRoute.mockResolvedValue({ route: null, reason: 'No number of yours is attached' });
   });
 
   // ─── createCampaign ───────────────────────────────────────────────────────────
@@ -113,6 +137,36 @@ describe('CampaignsService', () => {
         .rejects.toThrow(NotFoundException);
     });
 
+    it('refuses to contact sample (demo) leads', async () => {
+      mockCampaignRepo.findOne.mockResolvedValue({ id: 'c1', status: 'draft', type: 'email', settings: {} });
+      mockLeadRepo.find.mockResolvedValue([
+        { id: 'l1', email: 'ahmed@techcorp.ae', status: 'new', rawData: { isDemoData: true } },
+      ]);
+
+      await expect(service.startCampaign('c1', 'u1')).rejects.toThrow(/sample \(demo\) leads/);
+      expect(mockEmailQueue.addBulk).not.toHaveBeenCalled();
+    });
+
+    it('skips demo leads but still contacts real ones', async () => {
+      mockCampaignRepo.findOne.mockResolvedValue({ id: 'c1', status: 'draft', type: 'email', settings: {} });
+      mockLeadRepo.find.mockResolvedValue([
+        { id: 'demo', email: 'ahmed@techcorp.ae', status: 'new', rawData: { isDemoData: true } },
+        { id: 'real', email: 'real@example.com', status: 'new', rawData: null },
+      ]);
+
+      const result = await service.startCampaign('c1', 'u1');
+
+      expect(result).toMatchObject({ totalLeads: 1 });
+      const jobs = mockEmailQueue.addBulk.mock.calls[0][0];
+      expect(jobs.map((j: any) => j.data.lead.id)).toEqual(['real']);
+    });
+
+    it('isDemoLead reads the flag from rawData', () => {
+      expect(isDemoLead({ rawData: { isDemoData: true } })).toBe(true);
+      expect(isDemoLead({ rawData: { isDemoData: false } })).toBe(false);
+      expect(isDemoLead({ rawData: null as any })).toBe(false);
+    });
+
     it('starts call campaign and delegates to CallingService', async () => {
       const leads = [
         { id: 'l1', phone: '+971501234567', status: 'new' },
@@ -125,11 +179,32 @@ describe('CampaignsService', () => {
 
       const result = await service.startCampaign('c1', 'u1');
 
-      expect(mockCampaignRepo.update).toHaveBeenCalledWith('c1', { status: 'running', totalLeads: 2 });
+      // An "all unworked leads" campaign records who it took.
+      expect(mockCampaignRepo.update).toHaveBeenCalledWith('c1', {
+        status: 'running', totalLeads: 2, settings: { maxConcurrentCalls: 5, leadIds: ['l1', 'l2'] },
+      });
       expect(mockCallingService.startCampaignCalls).toHaveBeenCalledWith(
         'c1', 'u1', expect.any(Array), expect.objectContaining({ maxConcurrentCalls: 5 }),
       );
       expect(result.message).toBe('Campaign started');
+    });
+
+    it('refuses to start a calling campaign before onboarding is finished', async () => {
+      mockCampaignRepo.findOne.mockResolvedValue({ id: 'c1', status: 'draft', type: 'call', settings: {} });
+      mockCompanyProfiles.assertReadyToCall.mockRejectedValueOnce(new BadRequestException('Finish onboarding first'));
+
+      await expect(service.startCampaign('c1', 'u1')).rejects.toThrow('Finish onboarding first');
+      expect(mockCampaignRepo.update).not.toHaveBeenCalled();
+      expect(mockCallingService.startCampaignCalls).not.toHaveBeenCalled();
+    });
+
+    it('does not require onboarding for email-only campaigns', async () => {
+      mockCampaignRepo.findOne.mockResolvedValue({ id: 'c1', status: 'draft', type: 'email', settings: {} });
+      mockLeadRepo.find.mockResolvedValue([{ id: 'l1', email: 'a@b.com', status: 'new' }]);
+
+      await service.startCampaign('c1', 'u1');
+
+      expect(mockCompanyProfiles.assertReadyToCall).not.toHaveBeenCalled();
     });
 
     it('refuses to start when the pinned caller number is unusable, before queueing anything', async () => {
@@ -255,6 +330,103 @@ describe('CampaignsService', () => {
 
       expect(mockLeadRepo.find).toHaveBeenCalledWith({ where: { userId: 'u1', status: 'new' } });
     });
+
+    it('skips leads another campaign already has on the same channel', async () => {
+      mockCampaignRepo.findOne.mockResolvedValue({ id: 'c8', status: 'draft', type: 'call', settings: { leadIds: ['l1', 'l2'] } });
+      mockCampaignRepo.find.mockResolvedValue([
+        { id: 'other', type: 'call', settings: { leadIds: ['l1'] } },
+        { id: 'c8', type: 'call', settings: { leadIds: ['l1', 'l2'] } }, // itself: ignored
+      ]);
+      mockLeadRepo.find.mockResolvedValue([{ id: 'l1', phone: '+1' }, { id: 'l2', phone: '+2' }]);
+      mockCallingService.startCampaignCalls.mockResolvedValue({});
+
+      const result = await service.startCampaign('c8', 'u1');
+
+      const called = mockCallingService.startCampaignCalls.mock.calls[0][2];
+      expect(called.map((l: any) => l.id)).toEqual(['l2']);
+      expect(result.totalLeads).toBe(1);
+    });
+
+    it('still texts a lead that another campaign only calls', async () => {
+      mockCampaignRepo.findOne.mockResolvedValue({ id: 'c9', status: 'draft', type: 'sms', settings: { leadIds: ['l1'] } });
+      mockCampaignRepo.find.mockResolvedValue([{ id: 'calls', type: 'call', settings: { leadIds: ['l1'] } }]);
+      mockLeadRepo.find.mockResolvedValue([{ id: 'l1', phone: '+1' }]);
+
+      const result = await service.startCampaign('c9', 'u1');
+
+      expect(result.results.sms).toEqual({ queued: 1, skipped: 0 });
+    });
+
+    it('refuses to start when every lead is taken on its channel', async () => {
+      mockCampaignRepo.findOne.mockResolvedValue({ id: 'c10', status: 'draft', type: 'call', settings: {} });
+      mockCampaignRepo.find.mockResolvedValue([{ id: 'other', type: 'mixed', settings: { leadIds: ['l1'] } }]);
+      mockLeadRepo.find.mockResolvedValue([{ id: 'l1', phone: '+1' }]);
+
+      await expect(service.startCampaign('c10', 'u1')).rejects.toThrow('already in another campaign');
+      expect(mockCampaignRepo.update).not.toHaveBeenCalled();
+    });
+
+    it('sends SMS on the campaign caller number and checks it before queueing', async () => {
+      mockCampaignRepo.findOne.mockResolvedValue({ id: 'c11', status: 'draft', type: 'sms', settings: { phoneNumberId: 'pn1' } });
+      mockLeadRepo.find.mockResolvedValue([{ id: 'l1', phone: '+1' }]);
+
+      await service.startCampaign('c11', 'u1');
+
+      expect(mockPhoneNumbers.resolveSmsRoute).toHaveBeenCalledWith('u1', 'pn1');
+      expect(mockSmsQueue.addBulk.mock.calls[0][0][0].data).toEqual(
+        expect.objectContaining({ userId: 'u1', phoneNumberId: 'pn1', campaignId: 'c11' }),
+      );
+    });
+
+    it('does not queue SMS when the pinned number is unusable', async () => {
+      mockCampaignRepo.findOne.mockResolvedValue({ id: 'c12', status: 'draft', type: 'sms', settings: { phoneNumberId: 'pn1' } });
+      mockLeadRepo.find.mockResolvedValue([{ id: 'l1', phone: '+1' }]);
+      mockPhoneNumbers.resolveSmsRoute.mockRejectedValue(new BadRequestException('not verified'));
+
+      await expect(service.startCampaign('c12', 'u1')).rejects.toThrow('not verified');
+      expect(mockSmsQueue.addBulk).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('createCampaign lead claims', () => {
+    it('drops leads already used on every channel of the new campaign', async () => {
+      mockCampaignRepo.find.mockResolvedValue([{ id: 'x', type: 'call', settings: { leadIds: ['l1'] } }]);
+      mockCampaignRepo.create.mockImplementation((v) => v);
+      mockCampaignRepo.save.mockImplementation(async (v) => v);
+
+      const saved: any = await service.createCampaign('u1', { name: 'n', type: 'call', settings: { leadIds: ['l1', 'l2'] } });
+
+      expect(saved.settings.leadIds).toEqual(['l2']);
+    });
+
+    it('keeps a call-claimed lead for an SMS campaign', async () => {
+      mockCampaignRepo.find.mockResolvedValue([{ id: 'x', type: 'call', settings: { leadIds: ['l1'] } }]);
+      mockCampaignRepo.create.mockImplementation((v) => v);
+      mockCampaignRepo.save.mockImplementation(async (v) => v);
+
+      const saved: any = await service.createCampaign('u1', { name: 'n', type: 'sms', settings: { leadIds: ['l1'] } });
+
+      expect(saved.settings.leadIds).toEqual(['l1']);
+    });
+
+    it('rejects a selection that is entirely taken', async () => {
+      mockCampaignRepo.find.mockResolvedValue([{ id: 'x', type: 'mixed', settings: { leadIds: ['l1'] } }]);
+
+      await expect(service.createCampaign('u1', { name: 'n', type: 'sms', settings: { leadIds: ['l1'] } }))
+        .rejects.toThrow(BadRequestException);
+    });
+
+    it('lists claimed leads per channel', async () => {
+      mockCampaignRepo.find.mockResolvedValue([
+        { id: 'a', type: 'call', settings: { leadIds: ['l1'] } },
+        { id: 'b', type: 'mixed', settings: { leadIds: ['l2'] } },
+        { id: 'c', type: 'email', settings: {} },
+      ]);
+
+      await expect(service.claimedLeadIds('u1')).resolves.toEqual({
+        call: ['l1', 'l2'], email: ['l2'], sms: ['l2'],
+      });
+    });
   });
 
   // ─── stopCampaign ─────────────────────────────────────────────────────────────
@@ -351,6 +523,115 @@ describe('CampaignsService', () => {
       mockCampaignRepo.delete.mockResolvedValue({ affected: 0 });
 
       await expect(service.deleteCampaign('c1', 'attacker')).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  // ─── previewScript ────────────────────────────────────────────────────────────
+
+  describe('previewScript', () => {
+    it('returns the AI script for one of the caller\'s own leads', async () => {
+      mockLeadRepo.findOne.mockResolvedValue({ id: 'l1', firstName: 'Ali', lastName: 'Khan', company: 'Smile Hub' });
+      mockCallingService.prepareCallScript.mockResolvedValue({ opening: 'Hi Ali' });
+
+      const result = await service.previewScript('u1', 'l1');
+
+      expect(mockLeadRepo.findOne).toHaveBeenCalledWith({ where: { id: 'l1', userId: 'u1' } });
+      expect(result).toEqual({ lead: { id: 'l1', name: 'Ali Khan', company: 'Smile Hub' }, script: { opening: 'Hi Ali' } });
+    });
+
+    it('404s for another tenant\'s lead', async () => {
+      mockLeadRepo.findOne.mockResolvedValue(null);
+      await expect(service.previewScript('u1', 'l1')).rejects.toThrow(NotFoundException);
+      expect(mockCallingService.prepareCallScript).not.toHaveBeenCalled();
+    });
+
+    it('reports the script writer being down', async () => {
+      mockLeadRepo.findOne.mockResolvedValue({ id: 'l1' });
+      mockCallingService.prepareCallScript.mockResolvedValue(null);
+      await expect(service.previewScript('u1', 'l1')).rejects.toThrow('unavailable');
+    });
+  });
+
+  // ─── draftCallScript ──────────────────────────────────────────────────────────
+
+  describe('draftCallScript', () => {
+    it('returns the AI-written campaign script', async () => {
+      mockCallingService.draftCampaignScript.mockResolvedValue({ opening: 'Hi {{firstName}}' });
+      await expect(service.draftCallScript('u1')).resolves.toEqual({ opening: 'Hi {{firstName}}' });
+    });
+
+    it('requires onboarding first', async () => {
+      mockCompanyProfiles.assertReadyToCall.mockRejectedValueOnce(new BadRequestException('Finish onboarding first'));
+      await expect(service.draftCallScript('u1')).rejects.toThrow('Finish onboarding first');
+      expect(mockCallingService.draftCampaignScript).not.toHaveBeenCalled();
+    });
+
+    it('reports the script writer being down', async () => {
+      mockCallingService.draftCampaignScript.mockResolvedValue(null);
+      await expect(service.draftCallScript('u1')).rejects.toThrow('unavailable');
+    });
+
+    it('previews with the unsaved script from the wizard', async () => {
+      mockLeadRepo.findOne.mockResolvedValue({ id: 'l1' });
+      mockCallingService.prepareCallScript.mockResolvedValue({ opening: 'Hi' });
+      const callScript = { opening: 'Edited {{firstName}}' };
+
+      await service.previewScript('u1', 'l1', callScript);
+
+      expect(mockCallingService.prepareCallScript).toHaveBeenCalledWith('u1', 'l1', { callScript });
+    });
+  });
+
+  // ─── draftContent / channelStatus ─────────────────────────────────────────────
+
+  describe('draftContent', () => {
+    it('drafts each selected channel once', async () => {
+      mockCallingService.draftCampaignContent.mockResolvedValue({ email: { subject: 'Hi', body: 'B' } });
+      await expect(service.draftContent('u1', ['email', 'email'])).resolves.toEqual({ email: { subject: 'Hi', body: 'B' } });
+      expect(mockCallingService.draftCampaignContent).toHaveBeenCalledWith('u1', ['email']);
+    });
+
+    it('reports the AI writer being down', async () => {
+      mockCallingService.draftCampaignContent.mockResolvedValue(null);
+      await expect(service.draftContent('u1', ['sms'])).rejects.toThrow('unavailable');
+    });
+  });
+
+  describe('channelStatus', () => {
+    afterEach(() => { for (const k of Object.keys(configValues)) delete configValues[k]; });
+
+    it('flags missing sending keys when no caller number is attached', async () => {
+      const status = await service.channelStatus('u1');
+      expect(status.email.ready).toBe(false);
+      expect(status.email.detail).toContain('RESEND_API_KEY');
+      expect(status.sms.ready).toBe(false);
+      expect(status.sms.detail).toContain('Telnyx or Twilio caller number');
+    });
+
+    it('is ready once the platform keys are set', async () => {
+      Object.assign(configValues, {
+        RESEND_API_KEY: 're_live_123',
+        TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_AUTH_TOKEN: 'b'.repeat(32), TWILIO_PHONE_NUMBER: '+15550000000',
+      });
+      const status = await service.channelStatus('u1');
+      expect(status.email.ready).toBe(true);
+      expect(status.sms.ready).toBe(true);
+    });
+
+    it('uses the caller number provider for SMS, without platform Twilio keys', async () => {
+      mockPhoneNumbers.resolveSmsRoute.mockResolvedValue({
+        route: { provider: 'telnyx', phoneNumberId: 'pn1', from: '+923001234567', apiKey: 'KEY' }, reason: '',
+      });
+      const status = await service.channelStatus('u1', 'pn1');
+      expect(mockPhoneNumbers.resolveSmsRoute).toHaveBeenCalledWith('u1', 'pn1');
+      expect(status.sms).toEqual({ ready: true, detail: 'Sending from +923001234567 through your Telnyx account' });
+    });
+
+    it('explains when the caller number provider cannot text', async () => {
+      mockPhoneNumbers.resolveSmsRoute.mockResolvedValue({ route: null, reason: '+92300 is connected through Asterisk, which cannot send SMS' });
+      const status = await service.channelStatus('u1');
+      expect(status.sms.ready).toBe(false);
+      expect(status.sms.detail).toContain('Asterisk');
     });
   });
 });

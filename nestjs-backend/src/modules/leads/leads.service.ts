@@ -31,8 +31,8 @@ export class LeadsService {
   /** Scrape a platform via leads-service, score each profile, and save it as a new lead. */
   async scrapeAndSave(userId: string, platform: string, query: string, maxResults: number) {
     this.logger.log(`Scraping ${platform} for: ${query}`);
-    const rawLeads = await this.aiService.scrapeLeads(platform, query, maxResults);
-    if (!rawLeads.length) return { message: 'No leads found', count: 0, leads: [] };
+    const { leads: rawLeads, mode, message } = await this.aiService.scrapeLeads(platform, query, maxResults);
+    if (!rawLeads.length) return { message: message || 'No leads found', count: 0, leads: [], mode };
 
     const saved: Lead[] = [];
     for (const raw of rawLeads) {
@@ -55,7 +55,7 @@ export class LeadsService {
       });
       saved.push(await this.leadRepo.save(lead));
     }
-    return { message: 'Leads scraped', count: saved.length, leads: saved };
+    return { message: 'Leads scraped', count: saved.length, leads: saved, mode };
   }
 
   async getLeads(userId: string, status?: string) {

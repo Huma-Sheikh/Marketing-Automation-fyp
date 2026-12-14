@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 import { getErrorMessage } from "@/lib/http";
 import { leadsApi } from "@/features/leads/api";
 import { businessApi } from "../api";
-import type { Business, BusinessQuery, Region } from "../types";
+import type { Business, BusinessQuery, BusinessSource, Region } from "../types";
 
-const hasPhone = (b: Business) => !!(b.phone || b.phone_intl);
+/** Callable = has a phone number and is real (demo numbers are fictitious). */
+const hasPhone = (b: Business) => !!(b.phone || b.phone_intl) && !b.is_demo;
 
 /**
  * Business Search page state: region list, search filters, results, and
@@ -20,6 +21,7 @@ export function useBusinessSearch() {
   const [opportunitiesOnly, setOpportunitiesOnly] = useState(true);
 
   const [results, setResults] = useState<Business[]>([]);
+  const [source, setSource] = useState<BusinessSource | null>(null);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -59,6 +61,12 @@ export function useBusinessSearch() {
         ? await businessApi.opportunities(query)
         : await businessApi.search(query);
       setResults(data.businesses || []);
+      setSource({
+        source: data.source || "unknown",
+        label: data.source_label || data.source || "unknown",
+        isDemo: !!data.is_demo,
+        message: data.message || "",
+      });
       setSearched(true);
       if (data.error) setError(data.error);
     } catch (e) {
@@ -80,10 +88,11 @@ export function useBusinessSearch() {
         firstName: b.name,
         lastName: "",
         phone: b.phone_intl || b.phone,
+        email: b.email || undefined,
         company: b.name,
         location: b.address,
         website: b.website || null,
-        sourceplatform: "google-places",
+        sourceplatform: b.source === "google" || !b.source ? "google-places" : b.source,
         rawData: b,
       }));
       const res = await leadsApi.import(leads);
@@ -98,7 +107,7 @@ export function useBusinessSearch() {
   return {
     regions, regionsError, regionCode, setRegionCode, freeLocation, setFreeLocation,
     category, setCategory, opportunitiesOnly, setOpportunitiesOnly,
-    results, searched, loading, error, importing, imported,
+    results, source, searched, loading, error, importing, imported,
     callableCount: results.filter(hasPhone).length,
     search, importCallable,
   };

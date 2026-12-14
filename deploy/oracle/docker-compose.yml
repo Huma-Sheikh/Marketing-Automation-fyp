@@ -1,0 +1,163 @@
+# Production stack for one cloud VM (Oracle Cloud Always Free, ARM or x86).
+#
+#   internet ──443──► caddy ─┬─ /api/*, /audio-stream ──► nestjs :3001
+#                            └─ everything else ───────► nextjs :3000
+#   nestjs ──► redis, Neon Postgres (DATABASE_URL in nestjs-backend/.env), stt-tts / leads / business / llm
+#
+# Only Caddy publishes public ports (80, 443). Every other service is reachable
+# only inside this compose network: the AI services have no authentication.
+# (nestjs also publishes 3001/9093 on 127.0.0.1 for a host-network Asterisk.)
+#
+# Run from the repo root (deploy.sh does this):
+#   docker compose -f deploy/oracle/docker-compose.yml --env-file deploy/oracle/.env up -d --build
+#
+# deploy/oracle/.env holds DOMAIN and the AI settings; nestjs-backend/.env holds
+# the app's secrets (database, JWT, Twilio, Stripe, ...).
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-ai: &ai
+  restart: unless-stopped
+  logging: *logging
+  environment: &ai-env
+    # Oracle Ampere: 1 OCPU = 1 core. Keep each service from fighting for
+    # every core at once; raise if your VM has more.
+    OMP_NUM_THREADS: ${AI_THREADS:-2}
+    MKL_NUM_THREADS: ${AI_THREADS:-2}
+    PYTHONUNBUFFERED: "1"
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *logging
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/oracle/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [nestjs, nextjs]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *logging
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  nestjs:
+    build: ../../nestjs-backend
+    restart: unless-stopped
+    logging: *logging
+    env_file: ../../nestjs-backend/.env
+    # These win over nestjs-backend/.env: inside this network services are
+    # reached by name, and the public URL is the domain Caddy serves.
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      # Empty = use the redis container in this stack, even if .env has a hosted REDIS_URL.
+      REDIS_URL: ""
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      STT_SERVICE_URL: http://stt-tts:8001
+      TTS_SERVICE_URL: http://stt-tts:8001
+      LEADS_SERVICE_URL: http://leads-service:8002
+      BUSINESS_SERVICE_URL: http://business-service:8003
+      LLM_SERVICE_URL: http://llm-service:8004
+      BASE_URL: https://${DOMAIN}
+      FRONTEND_URL: https://${DOMAIN}
+      ALLOWED_ORIGINS: https://${DOMAIN}
+      # Asterisk (deploy/asterisk) runs on the host network. It streams answered
+      # calls to 127.0.0.1:9093 and reports unanswered ones to 127.0.0.1:3001,
+      # both published on loopback only below. Set ASTERISK_ARI_URL in
+      # nestjs-backend/.env to http://host.docker.internal:8088.
+      AUDIOSOCKET_BIND_HOST: 0.0.0.0
+      AUDIOSOCKET_ADVERTISE_ADDRESS: 127.0.0.1:9093
+      ASTERISK_CALLBACK_URL: http://127.0.0.1:3001/api
+    ports: ["127.0.0.1:9093:9093", "127.0.0.1:3001:3001"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  nextjs:
+    build:
+      context: ../../nextjs-frontend
+      args:
+        NEXT_PUBLIC_API_URL: /api
+        BACKEND_INTERNAL_URL: http://nestjs:3001
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      BACKEND_INTERNAL_URL: http://nestjs:3001
+    depends_on: [nestjs]
+
+  stt-tts:
+    <<: *ai
+    build: ../../python-services/stt-tts-service
+    environment:
+      <<: *ai-env
+      TTS_FINETUNED_LANGS: ${TTS_FINETUNED_LANGS:-ar,de,en,fr}
+    volumes: ["../../python-services/stt-tts-service/models:/app/models:ro"]
+    healthcheck: &py-health
+      test: ["CMD", "python", "-c", "import urllib.request,os; urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('HC_PORT','8001')+'/health', timeout=5)"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 180s
+
+  leads-service:
+    <<: *ai
+    build: ../../python-services/leads-service
+    environment:
+      <<: *ai-env
+      HC_PORT: "8002"
+      SCRAPE_MODE: ${SCRAPE_MODE:-demo}
+      SERPER_API_KEY: ${SERPER_API_KEY:-}
+    volumes: ["../../python-services/leads-service/model:/app/model:ro"]
+    healthcheck: *py-health
+
+  business-service:
+    <<: *ai
+    build: ../../python-services/business-service
+    environment:
+      <<: *ai-env
+      HC_PORT: "8003"
+      GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
+      SERPER_API_KEY: ${SERPER_API_KEY:-}
+      TOMTOM_API_KEY: ${TOMTOM_API_KEY:-}
+      GEOAPIFY_API_KEY: ${GEOAPIFY_API_KEY:-}
+      HERE_API_KEY: ${HERE_API_KEY:-}
+      BUSINESS_DEMO_FALLBACK: ${BUSINESS_DEMO_FALLBACK:-false}
+    volumes: ["../../python-services/business-service/model:/app/model:ro"]
+    healthcheck: *py-health
+
+  llm-service:
+    <<: *ai
+    build: ../../python-services/llm-service
+    environment:
+      <<: *ai-env
+      HC_PORT: "8004"
+      LLM_THREADS: ${AI_THREADS:-2}
+    volumes: ["../../python-services/llm-service/models:/app/models:ro"]
+    healthcheck: *py-health
+
+volumes:
+  caddy-data:
+  caddy-config:
+  redis-data:

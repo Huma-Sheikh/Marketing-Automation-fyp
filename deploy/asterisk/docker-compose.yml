@@ -1,0 +1,25 @@
+# Asterisk for the AI voice agent — Linux server (Oracle VM, any VPS, a Raspberry Pi).
+#
+#   cd deploy/asterisk && docker compose up -d --build
+#   docker exec -it asterisk asterisk -rx "pjsip show endpoints"
+#
+# Host networking: SIP and RTP behave like a normal install (no Docker NAT),
+# and the backend's AudioSocket port is reachable on 127.0.0.1.
+# On Windows (Docker Desktop) use docker-compose.windows.yml instead.
+# Full guide: docs/PAKISTAN_CALLING.md
+services:
+  asterisk:
+    build: .
+    container_name: asterisk
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./config/pjsip.conf:/etc/asterisk/pjsip.conf:ro
+      - ./config/extensions.conf:/etc/asterisk/extensions.conf:ro
+      - ./config/ari.conf:/etc/asterisk/ari.conf:ro
+      - ./config/http.conf:/etc/asterisk/http.conf:ro
+      - ./config/rtp.conf:/etc/asterisk/rtp.conf:ro
+      - ./config/modules.conf:/etc/asterisk/modules.conf:ro
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

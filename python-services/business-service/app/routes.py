@@ -1,8 +1,11 @@
 """HTTP routes for the business service (thin handlers over ``app.business``)."""
+import asyncio
+
 from fastapi import APIRouter
+from fastapi.concurrency import run_in_threadpool
 
 from app import business, models
-from app.config import GOOGLE_API_KEY
+from app.config import DEMO_FALLBACK, GOOGLE_API_KEY, OSM_ENABLED, SERPER_API_KEY
 from app.reference_data import REGIONS
 from app.schemas import AnalyzeRequest, SearchRequest
 
@@ -17,6 +20,11 @@ def health():
         "sentiment_loaded":        models.sentiment_model is not None,
         "category_model_loaded":   models.category_model is not None,
         "google_api":              bool(GOOGLE_API_KEY),
+        # Live sources in the order /search tries them (configured ones only).
+        "data_sources":            [name for name, on in (("google", bool(GOOGLE_API_KEY)),
+                                                          ("serper", bool(SERPER_API_KEY)),
+                                                          ("openstreetmap", OSM_ENABLED)) if on],
+        "demo_fallback":           DEMO_FALLBACK,
         "available_regions":       list(REGIONS.keys()),
         "business_categories":     list(models.business_categories.values()),
     }
@@ -33,6 +41,15 @@ def list_regions():
     }
 
 
+def _run_blocking(coro_fn, request):
+    """
+    business.search_* are coroutines but do blocking work inside (requests to
+    Google Places, page-token sleeps, model inference). Run them on their own
+    loop in a worker thread so this service's event loop stays responsive.
+    """
+    return asyncio.run(coro_fn(request))
+
+
 @router.post("/search")
 async def search_businesses(request: SearchRequest):
     """
@@ -40,7 +57,7 @@ async def search_businesses(request: SearchRequest):
     Returns phone numbers, ratings, reviews, website, and sentiment analysis.
     Supports region codes for precise geographic targeting.
     """
-    return await business.search_businesses(request)
+    return await run_in_threadpool(_run_blocking, business.search_businesses, request)
 
 
 @router.post("/find-opportunities")
@@ -49,11 +66,11 @@ async def find_opportunity_businesses(request: SearchRequest):
     Specialized search: find businesses with poor reviews.
     These are prime targets for SEO and reputation management services.
     """
-    return await business.find_opportunities(request)
+    return await run_in_threadpool(_run_blocking, business.find_opportunities, request)
 
 
 @router.post("/analyze")
-async def analyze_texts(request: AnalyzeRequest):
+def analyze_texts(request: AnalyzeRequest):
     """
     Batch analyze text snippets from scraped social media data.
     Returns sentiment + business category for each input text.

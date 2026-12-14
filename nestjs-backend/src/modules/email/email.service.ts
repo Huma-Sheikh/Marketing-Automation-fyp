@@ -44,17 +44,20 @@ export class EmailService {
    */
   async sendToLead(lead: OutreachLead, subject: string, template: string): Promise<boolean> {
     if (!lead?.email) return false;
+    const variables = {
+      firstName: lead.firstName || 'there',
+      lastName: lead.lastName || '',
+      company: lead.company || 'your company',
+      jobTitle: lead.jobTitle || '',
+    };
     return this.sendCampaignEmail({
       to: lead.email,
       leadName: `${lead.firstName || ''} ${lead.lastName || ''}`.trim(),
-      subject,
+      // Subjects use the same keys as the body ("Quick question for {{company}}");
+      // previously they were sent with the placeholder still in them.
+      subject: renderTemplate(subject, variables),
       template,
-      variables: {
-        firstName: lead.firstName || 'there',
-        lastName: lead.lastName || '',
-        company: lead.company || 'your company',
-        jobTitle: lead.jobTitle || '',
-      },
+      variables,
     });
   }
 }

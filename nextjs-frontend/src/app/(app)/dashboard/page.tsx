@@ -31,15 +31,15 @@ export default function DashboardPage() {
       <Alert className="mb-6">{error}</Alert>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-4 gap-4 mb-6 stagger">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6 stagger">
         {loading ? (
           <SkeletonList count={4} className="glass rounded-2xl p-5 h-32" />
         ) : (
           <>
-            <KpiCard title="Active Calls" value={data?.activeCalls || 0} icon="📞" sub="Live right now" accent="#10B981" delay={50} />
-            <KpiCard title="Calls Today"  value={data?.calls?.today || 0} icon="📊" sub={`${data?.calls?.week || 0} this week`} accent="#3B82F6" delay={100} />
-            <KpiCard title="Total Leads"  value={leads?.total || 0} icon="👥" sub={`${leads?.newLeads || 0} new`} accent="#F59E0B" delay={150} />
-            <KpiCard title="Conversion"   value={(leads?.conversionRate || "0") + "%"} icon="🎯" sub="Leads → converted" accent="#8B5CF6" delay={200} />
+            <KpiCard title="Active Calls" value={data?.activeCalls || 0} icon="📞" sub="Live right now" accent="#157A4F" delay={50} />
+            <KpiCard title="Calls Today"  value={data?.calls?.today || 0} icon="📊" sub={`${data?.calls?.week || 0} this week`} accent="#46700A" delay={100} />
+            <KpiCard title="Total Leads"  value={leads?.total || 0} icon="👥" sub={`${leads?.newLeads || 0} new`} accent="#8F5C00" delay={150} />
+            <KpiCard title="Conversion"   value={(leads?.conversionRate || "0") + "%"} icon="🎯" sub="Leads → converted" accent="#0B3048" delay={200} />
           </>
         )}
       </div>
@@ -50,14 +50,14 @@ export default function DashboardPage() {
           <SectionTitle>AI Services</SectionTitle>
           <span className="text-xs font-mono text-mist-600">auto-refreshing</span>
         </div>
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
           {Object.entries(data?.aiHealth || HEALTH_PLACEHOLDER).map(([svc, st]) => (
             <HealthDot key={svc} label={svc} status={st === "—" ? "unknown" : st} />
           ))}
         </div>
       </Card>
 
-      <div className="grid grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Lead Funnel */}
         <Card className="p-5 animate-fade-in">
           <SectionTitle className="text-mist-100 mb-5">Lead Pipeline</SectionTitle>
@@ -65,10 +65,10 @@ export default function DashboardPage() {
             <div className="space-y-3"><SkeletonList count={4} className="h-6 rounded" /></div>
           ) : (
             <>
-              <FunnelRow label="New"       val={leads?.newLeads || 0}  total={total} color="#3B82F6" />
-              <FunnelRow label="Contacted" val={(leads?.total || 0) - (leads?.newLeads || 0)} total={total} color="#F59E0B" />
-              <FunnelRow label="Qualified" val={leads?.qualified || 0} total={total} color="#06B6D4" />
-              <FunnelRow label="Converted" val={leads?.converted || 0} total={total} color="#10B981" />
+              <FunnelRow label="New"       val={leads?.newLeads || 0}  total={total} color="#46700A" />
+              <FunnelRow label="Contacted" val={(leads?.total || 0) - (leads?.newLeads || 0)} total={total} color="#8F5C00" />
+              <FunnelRow label="Qualified" val={leads?.qualified || 0} total={total} color="#1A6E8E" />
+              <FunnelRow label="Converted" val={leads?.converted || 0} total={total} color="#157A4F" />
             </>
           )}
         </Card>
@@ -99,11 +99,11 @@ export default function DashboardPage() {
 
       {/* Call stats row */}
       {!loading && data?.calls && (
-        <div className="grid grid-cols-3 gap-4 mt-6 stagger">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6 stagger">
           {[
-            { label: "Avg Call Duration", value: `${Math.floor((data.calls.avgDurationSeconds || 0) / 60)}m ${(data.calls.avgDurationSeconds || 0) % 60}s`, accent: "#06B6D4" },
-            { label: "Completed Calls", value: (data.calls.completed || 0).toLocaleString(), accent: "#10B981" },
-            { label: "Calls This Month", value: (data.calls.month || 0).toLocaleString(), accent: "#F59E0B" },
+            { label: "Avg Call Duration", value: `${Math.floor((data.calls.avgDurationSeconds || 0) / 60)}m ${(data.calls.avgDurationSeconds || 0) % 60}s`, accent: "#1A6E8E" },
+            { label: "Completed Calls", value: (data.calls.completed || 0).toLocaleString(), accent: "#157A4F" },
+            { label: "Calls This Month", value: (data.calls.month || 0).toLocaleString(), accent: "#8F5C00" },
           ].map(({ label, value, accent }) => (
             <Card key={label} className="px-5 py-4 flex items-center justify-between">
               <span className="text-xs text-mist-500 uppercase tracking-widest font-body">{label}</span>

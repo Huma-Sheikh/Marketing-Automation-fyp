@@ -1,11 +1,11 @@
 import { Badge } from "@/components/ui";
 
 const STATUS_COLORS: Record<string, { color: string; bg: string }> = {
-  new: { color: "#3B82F6", bg: "rgba(59,130,246,0.12)" },
-  contacted: { color: "#F59E0B", bg: "rgba(245,158,11,0.12)" },
-  qualified: { color: "#06B6D4", bg: "rgba(6,182,212,0.12)" },
-  converted: { color: "#10B981", bg: "rgba(16,185,129,0.12)" },
-  rejected: { color: "#6B82A8", bg: "rgba(107,130,168,0.12)" },
+  new: { color: "#46700A", bg: "rgba(185,241,47,0.12)" },
+  contacted: { color: "#8F5C00", bg: "rgba(143,92,0,0.12)" },
+  qualified: { color: "#1A6E8E", bg: "rgba(26,110,142,0.12)" },
+  converted: { color: "#157A4F", bg: "rgba(21,122,79,0.12)" },
+  rejected: { color: "#566B7B", bg: "rgba(86,107,123,0.12)" },
 };
 
 /** Lead pipeline status pill. */

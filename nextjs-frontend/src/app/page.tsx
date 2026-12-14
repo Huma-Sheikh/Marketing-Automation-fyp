@@ -12,5 +12,5 @@ export default function Home() {
     if (ready) router.push(isAuthenticated ? "/dashboard" : "/login");
   }, [ready, isAuthenticated, router]);
 
-  return <div className="flex items-center justify-center h-screen"><div className="text-gray-400">Loading...</div></div>;
+  return <div className="flex items-center justify-center h-screen"><div className="text-mist-400">Loading...</div></div>;
 }

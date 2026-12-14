@@ -21,14 +21,14 @@ export function PlanCard({ plan, index, mounted, isCurrent, busy, redirecting, o
       style={{
         transitionDelay: `${index * 80}ms`,
         ...(plan.recommended ? {
-          background: `linear-gradient(135deg, ${plan.accent}10, rgba(10,12,20,0.9))`,
+          background: `linear-gradient(135deg, ${plan.accent}10, rgba(251,250,246,0.9))`,
           borderColor: `${plan.accent}40`,
           boxShadow: `0 0 40px ${plan.accent}15`,
         } : {}),
       }}>
       {plan.recommended && (
         <div className="absolute -top-3.5 left-1/2 -translate-x-1/2">
-          <div className="bg-electric-600 text-white text-xs px-4 py-1 rounded-full font-display font-semibold shadow-glow-blue">
+          <div className="bg-electric-600 text-brand-maritime text-xs px-4 py-1 rounded-full font-display font-semibold shadow-glow-blue">
             Most Popular
           </div>
         </div>

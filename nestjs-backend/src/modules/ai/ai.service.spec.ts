@@ -86,29 +86,37 @@ describe('AiService', () => {
   // ─── scrapeLeads ──────────────────────────────────────────────────────────────
 
   describe('scrapeLeads', () => {
-    it('returns leads array from leads service', async () => {
+    it('returns leads, mode and message from leads service', async () => {
       const leads = [{ firstName: 'Ahmed', email: 'a@co.ae' }];
-      mockedAxios.post.mockResolvedValueOnce({ data: { leads } });
+      mockedAxios.post.mockResolvedValueOnce({ data: { leads, mode: 'live', message: '' } });
 
       const result = await service.scrapeLeads('linkedin', 'CEO Dubai', 10);
 
-      expect(result).toEqual(leads);
+      expect(result).toEqual({ leads, mode: 'live', message: '' });
     });
 
-    it('returns empty array when leads service fails', async () => {
+    it('passes through the explanation for an empty live scrape', async () => {
+      mockedAxios.post.mockResolvedValueOnce({ data: { leads: [], mode: 'live', message: 'No live leads found' } });
+
+      const result = await service.scrapeLeads('linkedin', 'CEO', 5);
+
+      expect(result).toEqual({ leads: [], mode: 'live', message: 'No live leads found' });
+    });
+
+    it('returns no leads and an unavailable mode when leads service fails', async () => {
       mockedAxios.post.mockRejectedValueOnce(new Error('Service down'));
 
       const result = await service.scrapeLeads('linkedin', 'CEO', 5);
 
-      expect(result).toEqual([]);
+      expect(result).toEqual({ leads: [], mode: 'unavailable', message: 'Leads service unavailable' });
     });
 
-    it('returns empty array when response has no leads field', async () => {
+    it('returns no leads when response has no leads field', async () => {
       mockedAxios.post.mockResolvedValueOnce({ data: {} });
 
       const result = await service.scrapeLeads('twitter', 'test', 5);
 
-      expect(result).toEqual([]);
+      expect(result.leads).toEqual([]);
     });
   });
 

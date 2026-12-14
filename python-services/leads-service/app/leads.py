@@ -9,12 +9,16 @@ from app.schemas import ScoreRequest
 logger = logging.getLogger(__name__)
 
 # ── DEMO LEADS (fallback when live scraping is off or yields nothing) ────────
+# Contact details are deliberately unreachable so a demo row can never email,
+# text or ring a real person: RFC 2606 reserved domains (example.com/.net/.org)
+# and numbers from ranges reserved for fiction (US 555-0100..0199, UK Ofcom
+# drama range +44 7700 900xxx). Names/companies/locations stay realistic.
 DEMO_LEADS: List[Dict[str, Any]] = [
-    {"firstName": "Ahmed", "lastName": "Al-Rashid", "email": "ahmed@techcorp.ae", "phone": "+971501234567", "company": "TechCorp Dubai", "jobTitle": "CEO", "location": "Dubai, UAE", "website": "techcorp.ae", "engagement": 75},
-    {"firstName": "Sarah", "lastName": "Johnson", "email": "sarah@growthco.com", "phone": "+12125551234", "company": "GrowthCo", "jobTitle": "Marketing Director", "location": "New York, USA", "website": "growthco.com", "engagement": 60},
-    {"firstName": "Mohammed", "lastName": "Khan", "email": "m.khan@startup.pk", "phone": "+923001234567", "company": "StartupPK", "jobTitle": "Founder", "location": "Karachi, Pakistan", "website": "startup.pk", "engagement": 85},
-    {"firstName": "Emma", "lastName": "Mueller", "email": "emma@digital.de", "phone": "+4915112345678", "company": "Digital GmbH", "jobTitle": "VP Sales", "location": "Berlin, Germany", "website": "digital.de", "engagement": 55},
-    {"firstName": "Carlos", "lastName": "Rossi", "email": "carlos@media.fr", "phone": "+33612345678", "company": "Media France", "jobTitle": "Manager", "location": "Paris, France", "website": "media.fr", "engagement": 45},
+    {"firstName": "Ahmed", "lastName": "Al-Rashid", "email": "ahmed@techcorp.example.com", "phone": "+12125550101", "company": "TechCorp Dubai", "jobTitle": "CEO", "location": "Dubai, UAE", "website": "techcorp.example.com", "engagement": 75},
+    {"firstName": "Sarah", "lastName": "Johnson", "email": "sarah@growthco.example.net", "phone": "+12125550102", "company": "GrowthCo", "jobTitle": "Marketing Director", "location": "New York, USA", "website": "growthco.example.net", "engagement": 60},
+    {"firstName": "Mohammed", "lastName": "Khan", "email": "m.khan@startuppk.example.org", "phone": "+447700900103", "company": "StartupPK", "jobTitle": "Founder", "location": "Karachi, Pakistan", "website": "startuppk.example.org", "engagement": 85},
+    {"firstName": "Emma", "lastName": "Mueller", "email": "emma@digital.example.com", "phone": "+447700900104", "company": "Digital GmbH", "jobTitle": "VP Sales", "location": "Berlin, Germany", "website": "digital.example.com", "engagement": 55},
+    {"firstName": "Carlos", "lastName": "Rossi", "email": "carlos@media.example.net", "phone": "+12125550105", "company": "Media France", "jobTitle": "Manager", "location": "Paris, France", "website": "media.example.net", "engagement": 45},
 ]
 
 

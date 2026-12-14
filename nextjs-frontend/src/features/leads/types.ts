@@ -11,10 +11,16 @@ export type Lead = {
   location?: string | null;
   score: number;
   status: LeadStatus | string;
+  /** What the AI recorded on calls (the campaign's collect fields), merged across calls. */
+  callData?: Record<string, { label: string; value: string }> | null;
+  /** AI summary of the most recent call. */
+  lastCallSummary?: string | null;
+  lastCalledAt?: string | null;
   [key: string]: any;
 };
 
 /** One row accepted by POST /leads/import. */
 export type LeadImport = Record<string, any>;
 
-export type ScrapeResult = { leads?: Lead[]; [key: string]: any };
+/** `mode`: "live" = real-time web data, "demo" = labelled sample rows. */
+export type ScrapeResult = { leads?: Lead[]; count?: number; mode?: string; message?: string; [key: string]: any };

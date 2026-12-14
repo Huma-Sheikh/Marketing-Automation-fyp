@@ -4,32 +4,43 @@ module.exports = {
   theme: {
     extend: {
       colors: {
+        // LIGHT THEME — Soft Cloud surfaces (950 = page bg #F2F0E9, 900 = cards)
         ink: {
-          950: "#05060A",
-          900: "#0A0C14",
-          800: "#10131F",
-          700: "#161B2E",
-          600: "#1E2540",
-          500: "#2A3355",
+          950: "#F2F0E9",
+          900: "#FBFAF6",
+          800: "#F6F4EE",
+          700: "#ECE9DF",
+          600: "#DDD8CA",
+          500: "#C9C3B1",
         },
+        // Vibrant Lime — 600 = brand #B9F12F (fills); 400/300 = deep lime for readable text on cream
         electric: {
-          400: "#60A5FA",
-          500: "#3B82F6",
-          600: "#2563EB",
+          300: "#2F4D00",
+          400: "#46700A",
+          500: "#A8E01C",
+          600: "#B9F12F",
         },
+        // Semantic / categorical — darkened for AA contrast on Soft Cloud
         neon: {
-          green: "#10B981",
-          teal:  "#06B6D4",
-          purple:"#8B5CF6",
-          amber: "#F59E0B",
-          red:   "#EF4444",
+          green: "#157A4F",
+          teal:  "#1A6E8E",
+          purple:"#0B3048",
+          amber: "#8F5C00",
+          red:   "#C23B3B",
         },
+        // Deep Maritime — text (100 = brand #0B3048, strongest)
         mist: {
-          100: "#F1F5FF",
-          200: "#E2EAFF",
-          300: "#C4D2F5",
-          400: "#9AAFD4",
-          500: "#6B82A8",
+          100: "#0B3048",
+          200: "#163C55",
+          300: "#2E4E63",
+          400: "#45606F",
+          500: "#566B7B",
+          600: "#6A7C88",
+        },
+        brand: {
+          maritime: "#0B3048",
+          cloud:    "#F2F0E9",
+          lime:     "#B9F12F",
         }
       },
       fontFamily: {
@@ -52,23 +63,23 @@ module.exports = {
         fadeIn:    { from: { opacity: "0" }, to: { opacity: "1" } },
         slideUp:   { from: { opacity: "0", transform: "translateY(20px)" }, to: { opacity: "1", transform: "translateY(0)" } },
         slideRight:{ from: { opacity: "0", transform: "translateX(-20px)" }, to: { opacity: "1", transform: "translateX(0)" } },
-        glow:      { from: { boxShadow: "0 0 10px rgba(59,130,246,0.3)" }, to: { boxShadow: "0 0 30px rgba(59,130,246,0.6)" } },
+        glow:      { from: { boxShadow: "0 0 10px rgba(185,241,47,0.35)" }, to: { boxShadow: "0 0 30px rgba(185,241,47,0.7)" } },
         shimmer:   { "0%": { backgroundPosition: "-200% 0" }, "100%": { backgroundPosition: "200% 0" } },
         float:     { "0%,100%": { transform: "translateY(0px)" }, "50%": { transform: "translateY(-8px)" } },
       },
       backgroundImage: {
-        "grid-ink": "linear-gradient(rgba(96,165,250,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(96,165,250,0.04) 1px, transparent 1px)",
-        "glow-radial": "radial-gradient(ellipse at center, rgba(59,130,246,0.15) 0%, transparent 70%)",
+        "grid-ink": "linear-gradient(rgba(11,48,72,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(11,48,72,0.045) 1px, transparent 1px)",
+        "glow-radial": "radial-gradient(ellipse at center, rgba(185,241,47,0.25) 0%, transparent 70%)",
       },
       backgroundSize: {
         "grid": "32px 32px",
       },
       boxShadow: {
-        "glow-blue":   "0 0 20px rgba(59,130,246,0.3)",
-        "glow-green":  "0 0 20px rgba(16,185,129,0.3)",
-        "glow-amber":  "0 0 20px rgba(245,158,11,0.3)",
-        "card":        "0 4px 24px rgba(0,0,0,0.4)",
-        "card-hover":  "0 8px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(96,165,250,0.1)",
+        "glow-blue":   "0 6px 20px rgba(130,180,20,0.35)",
+        "glow-green":  "0 0 20px rgba(21,122,79,0.22)",
+        "glow-amber":  "0 0 20px rgba(143,92,0,0.2)",
+        "card":        "0 1px 2px rgba(11,48,72,0.04), 0 4px 20px rgba(11,48,72,0.06)",
+        "card-hover":  "0 10px 36px rgba(11,48,72,0.12), 0 0 0 1px rgba(11,48,72,0.08)",
       }
     },
   },

@@ -1,6 +1,7 @@
 import { InjectQueue, OnQueueActive, OnQueueCompleted, OnQueueFailed, Process, Processor } from '@nestjs/bull';
 import { Job, Queue } from 'bull';
-import { Logger } from '@nestjs/common';
+import { Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { CallingService } from '../calling/calling.service';
 import { BillingService } from '../billing/billing.service';
 import {
@@ -22,25 +23,35 @@ export class CallingQueueProcessor {
     @InjectQueue(QUEUES.calling) private readonly callingQueue: Queue,
     private readonly callingService: CallingService,
     private readonly billingService: BillingService,
+    // Optional so the processor still builds in tests that do not provide it;
+    // the window then falls back to the defaults in queue.constants.ts.
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   /**
-   * Milliseconds until the next calling window opens. Hours are evaluated in the
-   * server's local timezone — set TZ on the container to the tenant's region, or
-   * carry a timezone in campaign settings if you need per-campaign windows.
+   * Wall-clock hour and minute in `timeZone`. Cloud servers run on UTC, so
+   * judging the window by the server clock moved a 10 a.m. Karachi call to
+   * "tomorrow" (it was 5 a.m. UTC). CALL_TIMEZONE fixes the region.
    */
-  private msUntilWindow(startHour: number, now = new Date()): number {
-    const next = new Date(now);
-    next.setMinutes(0, 0, 0);
+  static clockIn(timeZone: string, now = new Date()): { hour: number; minute: number } {
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        .formatToParts(now);
+      const hour = Number(parts.find(p => p.type === 'hour')?.value);
+      const minute = Number(parts.find(p => p.type === 'minute')?.value);
+      if (Number.isFinite(hour) && Number.isFinite(minute)) return { hour: hour % 24, minute };
+    } catch { /* unknown zone: fall back to the server clock */ }
+    return { hour: now.getHours(), minute: now.getMinutes() };
+  }
 
-    if (now.getHours() < startHour) {
-      next.setHours(startHour);
-    } else {
-      // Past the end of today's window - the next opening is tomorrow morning.
-      next.setDate(next.getDate() + 1);
-      next.setHours(startHour);
-    }
-    return Math.max(next.getTime() - now.getTime(), 60_000);
+  /** Milliseconds until the next calling window opens, in `timeZone`. */
+  static msUntilWindow(startHour: number, timeZone: string, now = new Date()): number {
+    const { hour, minute } = CallingQueueProcessor.clockIn(timeZone, now);
+    let hoursAhead = startHour - hour;
+    // At or past today's start (i.e. after the end of the window): tomorrow.
+    if (hoursAhead <= 0) hoursAhead += 24;
+    const ms = hoursAhead * 3_600_000 - minute * 60_000 - now.getSeconds() * 1000;
+    return Math.max(ms, 60_000);
   }
 
   /** Re-queue this job to run later instead of dropping it. */
@@ -60,12 +71,13 @@ export class CallingQueueProcessor {
     // ── Calling hours ─────────────────────────────────────────────────────────
     // Previously this returned `{ skipped: true }`, and because jobs are added
     // with removeOnComplete the lead was then silently dropped and never called.
-    const startHour = settings?.callStartHour ?? DEFAULT_CALL_START_HOUR;
-    const endHour = settings?.callEndHour ?? DEFAULT_CALL_END_HOUR;
-    const hour = new Date().getHours();
+    const startHour = settings?.callStartHour ?? this.config?.get<number>('CALL_START_HOUR') ?? DEFAULT_CALL_START_HOUR;
+    const endHour = settings?.callEndHour ?? this.config?.get<number>('CALL_END_HOUR') ?? DEFAULT_CALL_END_HOUR;
+    const timeZone = this.config?.get<string>('CALL_TIMEZONE') || 'Asia/Karachi';
+    const { hour } = CallingQueueProcessor.clockIn(timeZone);
     if (hour < startHour || hour >= endHour) {
-      const delay = this.msUntilWindow(startHour);
-      this.logger.log(`Outside calling hours (${hour}h) - rescheduling ${phoneNumber} in ${Math.round(delay / 60000)}min`);
+      const delay = CallingQueueProcessor.msUntilWindow(startHour, timeZone);
+      this.logger.log(`Outside calling hours (${hour}h ${timeZone}, window ${startHour}-${endHour}) - rescheduling ${phoneNumber} in ${Math.round(delay / 60000)}min`);
       await this.reschedule(job, delay);
       return { rescheduled: true, reason: 'outside_hours', delay };
     }
@@ -89,9 +101,18 @@ export class CallingQueueProcessor {
     }
 
     try {
+      // ── Per-lead script ─────────────────────────────────────────────────────
+      // Research this lead and have the LLM write how to call them, from the
+      // tenant's onboarding profile. Done here — after the hours/quota/capacity
+      // checks — so no script is written for a dial that is then deferred.
+      // A null script (LLM down) still dials; the agent then works from the
+      // business profile alone.
+      const script = userId ? await this.callingService.prepareCallScript(userId, leadId, settings) : null;
+
       const callSid = await this.callingService.initiateCall(leadId, phoneNumber, campaignId, {
         userId,
         phoneNumberId: settings?.phoneNumberId,
+        script,
       });
       if (userId) await this.billingService.incrementCallCount(userId);
       return { callSid, status: 'initiated' };

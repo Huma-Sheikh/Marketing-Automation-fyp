@@ -45,15 +45,20 @@ REGIONS: Dict[str, dict] = {
     "ca-toronto":   {"label": "Toronto, Canada",     "location": "Toronto, Canada",               "lat": 43.6532, "lng": -79.3832, "radius":30000},
 }
 
-# Google Places `types` substrings -> our category set (first match wins).
+# Google Places / Serper / OpenStreetMap `types` substrings -> our category set
+# (first match wins).
 TYPE_CATEGORY_MAP: List[Tuple[Tuple[str, ...], str]] = [
-    (("restaurant", "food", "cafe", "bar", "bakery", "meal_"),        "Food & Beverage"),
-    (("store", "shop", "retail", "clothing", "mall", "supermarket"),  "Retail & Shopping"),
-    (("hospital", "doctor", "dentist", "gym", "pharmacy", "health",
-      "physiotherapist", "spa", "veterinary"),                        "Healthcare & Wellness"),
-    (("school", "university", "education", "training", "library"),    "Education & Training"),
-    (("bank", "finance", "insurance", "accounting", "atm"),           "Finance & Banking"),
-    (("real_estate", "property", "housing", "lodging"),               "Real Estate & Property"),
+    (("restaurant", "food", "cafe", "bar", "bakery", "meal_", "pastry", "pub"), "Food & Beverage"),
+    (("store", "shop", "retail", "clothing", "clothes", "boutique", "mall", "supermarket",
+      "convenience", "jewel", "furniture", "mobile_phone", "greengrocer"),      "Retail & Shopping"),
+    (("hospital", "doctor", "dentist", "dental", "gym", "fitness", "pharmacy", "chemist",
+      "health", "clinic", "physiotherapist", "spa", "veterinary", "optician",
+      "hairdresser", "beauty", "salon", "massage"),                            "Healthcare & Wellness"),
+    (("school", "university", "college", "education", "training", "library"),  "Education & Training"),
+    (("bank", "finance", "insurance", "accounting", "accountant", "atm"),     "Finance & Banking"),
+    (("real_estate", "estate_agent", "property", "housing", "lodging", "hotel",
+      "guest_house", "hostel"),                                                "Real Estate & Property"),
+    (("advertising", "marketing"),                                             "Professional Services"),
     (("car", "automotive", "vehicle", "gas_station", "parking"),      "Automotive & Transport"),
     (("movie", "night_club", "casino", "museum", "art_gallery"),      "Entertainment & Media"),
     (("electronics", "software", "computer"),                         "Technology & Software"),

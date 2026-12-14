@@ -61,9 +61,15 @@ def load_models() -> None:
                         int(k): v for k, v in cfg.get("categories", business_categories).items()
                     }
 
+            from transformers import AutoTokenizer
+            # The checkpoint ships a BertTokenizer, which emits token_type_ids;
+            # DistilBERT's forward() rejects them, so every call used to fail.
+            tokenizer = AutoTokenizer.from_pretrained(
+                CATEGORY_MODEL_DIR, model_input_names=["input_ids", "attention_mask"])
             category_model = pipeline(
                 "text-classification",
                 model=CATEGORY_MODEL_DIR,
+                tokenizer=tokenizer,
                 device=0 if cuda_available() else -1,
             )
             logger.info("Business category model loaded (fine-tuned DistilBERT)")

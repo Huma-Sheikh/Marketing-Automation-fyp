@@ -1,7 +1,9 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CreatePhoneNumberDto, UpdatePhoneNumberDto } from './dto/phone-number.dto';
+import {
+  ConfirmOwnNumberDto, CreatePhoneNumberDto, StartOwnNumberDto, UpdatePhoneNumberDto,
+} from './dto/phone-number.dto';
 import { PhoneNumbersService } from './phone-numbers.service';
 
 @Controller('phone-numbers')
@@ -38,6 +40,18 @@ export class PhoneNumbersController {
   @Post(':id/verify')
   verify(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
     return this.phoneNumbers.verify(userId, id);
+  }
+
+  /** Own Jazz/Zong/... number: ask the provider to call/text it a code. */
+  @Post(':id/own-number/start')
+  startOwnNumber(@Param('id', ParseUUIDPipe) id: string, @Body() body: StartOwnNumberDto, @CurrentUser('id') userId: string) {
+    return this.phoneNumbers.startOwnNumberVerification(userId, id, body?.method);
+  }
+
+  /** Own number: submit the SMS code (Telnyx) or confirm the keypad code was entered (Twilio). */
+  @Post(':id/own-number/confirm')
+  confirmOwnNumber(@Param('id', ParseUUIDPipe) id: string, @Body() body: ConfirmOwnNumberDto, @CurrentUser('id') userId: string) {
+    return this.phoneNumbers.confirmOwnNumber(userId, id, body?.code);
   }
 
   @Post(':id/default')

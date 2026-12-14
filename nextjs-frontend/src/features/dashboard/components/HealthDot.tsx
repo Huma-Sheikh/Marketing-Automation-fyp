@@ -1,4 +1,4 @@
-const COLORS: Record<string, string> = { healthy: "#10B981", unavailable: "#EF4444", unknown: "#6B82A8" };
+const COLORS: Record<string, string> = { healthy: "#157A4F", unavailable: "#C23B3B", unknown: "#566B7B" };
 
 /** Compact AI-service status chip with a pulsing dot when healthy. */
 export function HealthDot({ label, status }: { label: string; status: string }) {

@@ -17,12 +17,12 @@ export default function LeadsPage() {
       <ScrapePanel scraping={scraping} error={error} onScrape={scrape} />
 
       {/* Filter + Count */}
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div className="flex flex-wrap gap-1.5">
           {STATUSES.map((s) => (
             <button key={s} onClick={() => setStatusFilter(s)}
               className={`px-3 py-1.5 rounded-lg text-xs font-body font-medium transition-all capitalize ${statusFilter === s
-                  ? "bg-electric-600 text-white shadow-glow-blue"
+                  ? "bg-electric-600 text-brand-maritime shadow-glow-blue"
                   : "bg-ink-800 text-mist-500 hover:bg-ink-700 hover:text-mist-300 border border-ink-600"
                 }`}>
               {s === "" ? "All" : s}

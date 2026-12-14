@@ -5,13 +5,14 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useState } from "react";
 
 const NAV = [
-  { href: "/dashboard",  label: "Dashboard",   icon: "▣",  accent: "#3B82F6" },
-  { href: "/leads",      label: "Leads",        icon: "◈",  accent: "#10B981" },
-  { href: "/campaigns",  label: "Campaigns",    icon: "◉",  accent: "#F59E0B" },
-  { href: "/business",   label: "Business Search", icon: "◎", accent: "#EC4899" },
-  { href: "/billing",    label: "Billing",      icon: "◆",  accent: "#8B5CF6" },
-  { href: "/whitelabel", label: "White-Label",  icon: "◇",  accent: "#06B6D4" },
-  { href: "/settings",   label: "Settings",     icon: "⊛",  accent: "#6B82A8" },
+  { href: "/dashboard",  label: "Dashboard",   icon: "▣",  accent: "#46700A" },
+  { href: "/leads",      label: "Leads",        icon: "◈",  accent: "#157A4F" },
+  { href: "/campaigns",  label: "Campaigns",    icon: "◉",  accent: "#8F5C00" },
+  { href: "/web-call",   label: "Web Call",     icon: "☏",  accent: "#157A4F" },
+  { href: "/business",   label: "Business Search", icon: "◎", accent: "#A84A22" },
+  { href: "/billing",    label: "Billing",      icon: "◆",  accent: "#0B3048" },
+  { href: "/whitelabel", label: "White-Label",  icon: "◇",  accent: "#1A6E8E" },
+  { href: "/settings",   label: "Settings",     icon: "⊛",  accent: "#566B7B" },
 ];
 
 /** Fixed left navigation for authenticated pages, with sign-out. */
@@ -21,7 +22,7 @@ export function Sidebar() {
   const [hovered, setHovered] = useState("");
 
   return (
-    <aside className="w-60 flex flex-col min-h-screen fixed left-0 top-0 z-20" style={{ background: "linear-gradient(180deg, #07090F 0%, #0A0C14 100%)", borderRight: "1px solid rgba(96,165,250,0.08)" }}>
+    <aside className="w-60 flex flex-col min-h-screen fixed left-0 top-0 z-20" style={{ background: "linear-gradient(180deg, #FBFAF6 0%, #F6F4EE 100%)", borderRight: "1px solid rgba(11,48,72,0.08)" }}>
       {/* Logo */}
       <div className="px-5 py-6 border-b border-ink-700/50">
         <div className="flex items-center gap-3">
@@ -30,7 +31,7 @@ export function Sidebar() {
           </div>
           <div>
             <div className="font-display font-bold text-mist-100 text-sm tracking-wide">Marketing AI</div>
-            <div className="font-mono text-xs text-ink-500 mt-0.5">v2.0 · Platform</div>
+            <div className="font-mono text-xs text-mist-500 mt-0.5">v2.0 · Platform</div>
           </div>
         </div>
       </div>
@@ -47,8 +48,8 @@ export function Sidebar() {
               onMouseLeave={() => setHovered("")}
               className={`nav-link ${active ? "active" : ""} group relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-all duration-200 font-body`}
               style={{
-                background: active ? `${item.accent}14` : hovered === item.href ? "rgba(255,255,255,0.04)" : "transparent",
-                color: active ? item.accent : hovered === item.href ? "#C4D2F5" : "#6B82A8",
+                background: active ? `${item.accent}14` : hovered === item.href ? "rgba(11,48,72,0.04)" : "transparent",
+                color: active ? item.accent : hovered === item.href ? "#2E4E63" : "#566B7B",
               }}
             >
               {/* Active bar */}

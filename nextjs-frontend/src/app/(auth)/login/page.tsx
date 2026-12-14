@@ -27,9 +27,9 @@ export default function LoginPage() {
       {/* Animated background */}
       <div className="absolute inset-0 bg-grid-ink bg-grid opacity-100" />
       <div className="absolute inset-0 bg-glow-radial" />
-      <AnimatedOrb size={400} x="10%" y="10%" color="radial-gradient(#3B82F6,transparent)" delay="0s" />
-      <AnimatedOrb size={300} x="70%" y="60%" color="radial-gradient(#8B5CF6,transparent)" delay="2s" />
-      <AnimatedOrb size={200} x="50%" y="5%"  color="radial-gradient(#06B6D4,transparent)" delay="4s" />
+      <AnimatedOrb size={400} x="10%" y="10%" color="radial-gradient(#B9F12F,transparent)" delay="0s" />
+      <AnimatedOrb size={300} x="70%" y="60%" color="radial-gradient(#0B3048,transparent)" delay="2s" />
+      <AnimatedOrb size={200} x="50%" y="5%"  color="radial-gradient(#1A6E8E,transparent)" delay="4s" />
 
       {/* Card */}
       <div className={`relative z-10 w-full max-w-md mx-4 transition-all duration-700 ${mounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-8"}`}>
@@ -64,7 +64,7 @@ export default function LoginPage() {
             </div>
             <button
               type="submit" disabled={loading}
-              className="btn-press w-full relative overflow-hidden bg-electric-600 hover:bg-electric-500 text-white py-3 rounded-xl font-display font-semibold text-sm tracking-wide transition-all duration-200 disabled:opacity-50 mt-2 shadow-glow-blue"
+              className="btn-press w-full relative overflow-hidden bg-electric-600 hover:bg-electric-500 text-brand-maritime py-3 rounded-xl font-display font-semibold text-sm tracking-wide transition-all duration-200 disabled:opacity-50 mt-2 shadow-glow-blue"
             >
               {loading ? (
                 <span className="flex items-center justify-center gap-2">
@@ -86,7 +86,7 @@ export default function LoginPage() {
         </div>
 
         {/* Bottom tag */}
-        <p className="text-center text-ink-500 text-xs mt-4 font-mono">AI · 60 Concurrent Calls · Lead Scoring</p>
+        <p className="text-center text-mist-500 text-xs mt-4 font-mono">AI · 60 Concurrent Calls · Lead Scoring</p>
       </div>
     </div>
   );

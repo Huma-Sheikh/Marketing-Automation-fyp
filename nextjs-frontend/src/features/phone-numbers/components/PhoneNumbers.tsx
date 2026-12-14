@@ -4,9 +4,9 @@ import { Alert, Card, SectionTitle, SkeletonList, inputClassCompact as inputClas
 import { usePhoneNumbers } from "../hooks/usePhoneNumbers";
 
 const STATUS_STYLE: Record<string, { color: string; label: string }> = {
-  verified: { color: "#10B981", label: "Verified" },
-  failed:   { color: "#EF4444", label: "Needs attention" },
-  pending:  { color: "#F59E0B", label: "Checking" },
+  verified: { color: "#157A4F", label: "Verified" },
+  failed:   { color: "#C23B3B", label: "Needs attention" },
+  pending:  { color: "#8F5C00", label: "Checking" },
 };
 
 /**
@@ -21,6 +21,7 @@ export function PhoneNumbers() {
     carrierOf, providerOf, pakistan, international,
     startNew, startEdit, cancelDraft, updateDraft, chooseCarrier, save,
     verify, makeDefault, remove,
+    ownNumber, ownCode, setOwnCode, sendOwnCode, confirmOwnCode, cancelOwnCode,
   } = usePhoneNumbers();
   const [copied, setCopied] = useState(false);
 
@@ -41,7 +42,7 @@ export function PhoneNumbers() {
         {!draft && catalogue && (
           <button
             onClick={startNew}
-            className="btn-press text-xs font-display font-semibold bg-electric-600 hover:bg-electric-500 text-white px-3 py-1.5 rounded-lg transition-all"
+            className="btn-press text-xs font-display font-semibold bg-electric-600 hover:bg-electric-500 text-brand-maritime px-3 py-1.5 rounded-lg transition-all"
           >
             + Attach number
           </button>
@@ -89,8 +90,28 @@ export function PhoneNumbers() {
                       {carrierOf(n.carrier)?.label ?? n.carrier} · {providerOf(n.provider)?.label ?? n.provider}
                     </div>
                     {n.statusMessage && (
-                      <div className="text-xs font-body mt-1" style={{ color: n.status === "verified" ? "#6B82A8" : st.color }}>
+                      <div className="text-xs font-body mt-1" style={{ color: n.status === "verified" ? "#566B7B" : st.color }}>
                         {n.statusMessage}
+                      </div>
+                    )}
+                    {ownNumber?.id === n.id && (
+                      <div className="mt-3 p-3 rounded-lg border border-electric-500/40 bg-electric-500/5 space-y-2">
+                        <p className="text-xs text-mist-300 font-body">{ownNumber.challenge.message}</p>
+                        {ownNumber.challenge.code && (
+                          <div className="font-mono text-2xl tracking-[0.3em] text-electric-400">{ownNumber.challenge.code}</div>
+                        )}
+                        <div className="flex items-center gap-2">
+                          {ownNumber.challenge.method === "sms" && (
+                            <input value={ownCode} onChange={(e) => setOwnCode(e.target.value)} inputMode="numeric"
+                              autoComplete="one-time-code" placeholder="Code" maxLength={12}
+                              className={`${inputClass} font-mono w-32`} />
+                          )}
+                          <button disabled={busy} onClick={confirmOwnCode}
+                            className="btn-press text-xs font-display font-semibold bg-electric-600 hover:bg-electric-500 text-brand-maritime px-3 py-1.5 rounded-lg disabled:opacity-50">
+                            {ownNumber.challenge.method === "sms" ? "Verify code" : "I entered the code"}
+                          </button>
+                          <button onClick={cancelOwnCode} className="text-xs text-mist-500 hover:text-mist-300 font-body">Cancel</button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -98,6 +119,13 @@ export function PhoneNumbers() {
                     {n.status === "verified" && !n.isDefault && (
                       <button disabled={busy} onClick={() => makeDefault(n.id)}
                         className="text-electric-400 hover:text-electric-300 disabled:opacity-40">Make default</button>
+                    )}
+                    {n.status !== "verified" && providerOf(n.provider)?.ownNumberVerification && (
+                      <button disabled={busy} onClick={() => sendOwnCode(n.id)}
+                        className="text-electric-400 hover:text-electric-300 disabled:opacity-40"
+                        title="Verify a number you already own (Jazz, Zong, Telenor, Ufone, PTCL...) with a code">
+                        Send code
+                      </button>
                     )}
                     <button disabled={busy} onClick={() => verify(n.id)}
                       className="text-mist-400 hover:text-mist-200 disabled:opacity-40">{busy ? "…" : "Verify"}</button>
@@ -150,6 +178,15 @@ export function PhoneNumbers() {
             </div>
           )}
 
+          {draftCarrier?.setupGuide && !editing && (
+            <div className="px-4 py-3 rounded-xl border border-ink-600 bg-ink-800/60">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-mist-500 mb-1">
+                Getting set up with {draftCarrier.label}
+              </div>
+              <p className="text-xs text-mist-300 font-body leading-relaxed">{draftCarrier.setupGuide}</p>
+            </div>
+          )}
+
           {/* 2. How it connects */}
           {draftCarrier && (
             <div>
@@ -172,6 +209,9 @@ export function PhoneNumbers() {
                       <span>
                         <span className="block text-sm text-mist-200 font-body font-medium">{p.label}</span>
                         <span className="block text-xs text-mist-500 font-body mt-0.5">{p.description}</span>
+                        {p.costNote && (
+                          <span className="block text-xs text-electric-400/90 font-body mt-1">Cost: {p.costNote}</span>
+                        )}
                       </span>
                     </label>
                   );
@@ -196,6 +236,17 @@ export function PhoneNumbers() {
                     className={inputClass} placeholder="e.g. Karachi sales line" maxLength={60} />
                 </div>
               </div>
+
+              {!!draftProvider.setupSteps?.length && (
+                <details className="group rounded-xl border border-ink-600 bg-ink-800/60 px-4 py-3" open={!editing}>
+                  <summary className="cursor-pointer text-xs font-display font-semibold text-mist-200 select-none">
+                    How to get these details
+                  </summary>
+                  <ol className="mt-2 space-y-1.5 list-decimal list-inside text-xs text-mist-400 font-body leading-relaxed">
+                    {draftProvider.setupSteps.map((step, i) => <li key={i}>{step}</li>)}
+                  </ol>
+                </details>
+              )}
 
               {draftProvider.fields.map((f) => (
                 <div key={f.key}>
@@ -227,7 +278,7 @@ export function PhoneNumbers() {
               )}
 
               <button onClick={save} disabled={saving}
-                className="btn-press w-full bg-electric-600 hover:bg-electric-500 text-white py-2.5 rounded-xl font-display font-semibold text-sm disabled:opacity-50 transition-all">
+                className="btn-press w-full bg-electric-600 hover:bg-electric-500 text-brand-maritime py-2.5 rounded-xl font-display font-semibold text-sm disabled:opacity-50 transition-all">
                 {saving ? "Verifying with provider…" : editing ? "Save & verify" : "Attach & verify"}
               </button>
               <p className="text-xs text-mist-500 font-body text-center">
