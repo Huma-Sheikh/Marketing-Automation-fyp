@@ -1,0 +1,30 @@
+# Asterisk for the AI voice agent — Windows laptop with Docker Desktop.
+#
+#   cd deploy/asterisk && docker compose -f docker-compose.windows.yml up -d --build
+#
+# Docker Desktop has no host networking, so ports are mapped and the
+# container reaches the backend (running on Windows) via host.docker.internal.
+# Put these in nestjs-backend/.env for this setup:
+#   ASTERISK_ARI_URL=http://127.0.0.1:8088
+#   AUDIOSOCKET_BIND_HOST=0.0.0.0
+#   AUDIOSOCKET_ADVERTISE_ADDRESS=host.docker.internal:9093
+#   ASTERISK_CALLBACK_URL=http://host.docker.internal:3001/api
+# and in config/pjsip.conf set external_media_address / external_signaling_address
+# to the laptop's Wi-Fi IP (ipconfig) so the GSM gateway's audio gets through.
+services:
+  asterisk:
+    build: .
+    container_name: asterisk
+    restart: unless-stopped
+    ports:
+      - "5060:5060/udp"              # SIP: the GSM gateway / softphone registers here
+      - "10000-10100:10000-10100/udp" # RTP audio
+      - "127.0.0.1:8088:8088"        # ARI: only the backend on this laptop
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ./config/pjsip.conf:/etc/asterisk/pjsip.conf:ro
+      - ./config/extensions.conf:/etc/asterisk/extensions.conf:ro
+      - ./config/ari.conf:/etc/asterisk/ari.conf:ro
+      - ./config/http.conf:/etc/asterisk/http.conf:ro
+      - ./config/rtp.conf:/etc/asterisk/rtp.conf:ro
+      - ./config/modules.conf:/etc/asterisk/modules.conf:ro

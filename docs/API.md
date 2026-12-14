@@ -48,6 +48,24 @@ return a generic `500` and are logged with their stack trace on the server.
 | POST | `/auth/login` | public | `{ email, password }` | `{ token, user }`, or `401` |
 | GET | `/auth/me` | 🔒 | | The current user, without the password hash |
 
+`user` in the auth responses includes `onboardingCompleted`. The frontend sends
+anyone with `onboardingCompleted: false` to `/onboarding` until they finish it.
+
+## Onboarding & business profile: `modules/company-profile`
+
+| Method | Path | Auth | Body | Returns |
+|---|---|---|---|---|
+| GET | `/company-profile` | 🔒 | | `{ onboardingCompleted, profile, missing[] }` |
+| PUT | `/company-profile` | 🔒 | Any profile fields (partial; empty value clears) | Same as GET |
+| POST | `/company-profile/complete` | 🔒 | | Marks onboarding done, or `400` listing the missing required fields |
+
+Profile fields (snake_case, forwarded unchanged to llm-service): `name`,
+`industry`, `website`, `description`, `target_customers`, `services[]`,
+`not_services[]`, `value_props[]`, `pricing`, `proof`, `agent_name`, `cta`,
+`tone`, `must_not_say[]`, `extra`. The required ones are `name`, `industry`,
+`description`, `target_customers`, `services`, `agent_name` and `cta`. After
+onboarding, required fields cannot be blanked.
+
 ## Leads: `modules/leads`
 
 | Method | Path | Auth | Body / query | Description |
@@ -68,7 +86,7 @@ written by the dialler from call outcomes.
 | Method | Path | Auth | Body | Description |
 |---|---|---|---|---|
 | GET | `/business/regions` | 🔒 | | Region codes for the search form |
-| POST | `/business/search` | 🔒 | `{ location, category, region_code?, radius_meters?, min_rating?, max_rating?, max_results? (≤60) }` | Search businesses (Google Places, or sample data without a key) |
+| POST | `/business/search` | 🔒 | `{ location, category, region_code?, radius_meters?, min_rating?, max_rating?, max_results? (≤60) }` | Search businesses (Google Places → Serper Places → OpenStreetMap; response has `source`, `is_demo`, `message`) |
 | POST | `/business/opportunities` | 🔒 | Same as search | Search and rank by opportunity (review sentiment, category) |
 
 ## Campaigns: `modules/campaigns`
@@ -77,7 +95,9 @@ written by the dialler from call outcomes.
 |---|---|---|---|---|
 | POST | `/campaigns` | 🔒 | `{ name, type: call\|email\|sms\|mixed, settings? }` | Create a draft |
 | GET | `/campaigns` | 🔒 | | List, newest first |
-| POST | `/campaigns/:id/start` | 🔒 | | Queue calls, emails and/or SMS for the target leads |
+| POST | `/campaigns/:id/start` | 🔒 | | Queue calls, emails and/or SMS for the target leads. Calling campaigns return `400` until onboarding is finished |
+| POST | `/campaigns/draft-script` | 🔒 | | The campaign call script written by the AI from the onboarding profile (pre-fills the wizard). `400` before onboarding, `503` if the LLM service is down |
+| POST | `/campaigns/script-preview` | 🔒 | `{ leadId, callScript? }` | `{ lead, script }`: the AI call script for one lead, without dialling (`503` if the LLM service is down) |
 | POST | `/campaigns/:id/stop` | 🔒 | | Pause and drop this campaign's pending jobs |
 | GET | `/campaigns/:id/stats` | 🔒 | | `{ campaign, activeCalls }` |
 | DELETE | `/campaigns/:id` | 🔒 | | Delete |
@@ -88,6 +108,33 @@ written by the dialler from call outcomes.
 `smsTemplate`. Templates may use `{{firstName}}`, `{{lastName}}`, `{{company}}`
 and, for email only, `{{jobTitle}}`. Without `leadIds` a campaign targets every
 lead whose status is `new`.
+
+**Campaign call script.** When a calling campaign reaches the last wizard
+step, the wizard calls `POST /campaigns/draft-script`. That returns
+`{ opening, call_goal, talking_points[], discovery_questions[], objection_handling[], closing, collect_fields[] }`,
+built from the onboarding profile. The opening and closing may use
+`{{firstName}}` and `{{company}}`. The user can review, edit or regenerate it,
+and it is saved as `settings.callScript`. `collect_fields` (`{ key, label, description? }`)
+lists what to record from every call.
+
+**After each call** the backend calls llm-service `POST /extract` with the
+transcript and the campaign's `collect_fields`. The values (`null` when not
+discussed) and a short summary are saved on `Call.callData` / `Call.summary`.
+They are merged into `Lead.callData`, `Lead.lastCallSummary` and
+`Lead.lastCalledAt`; a value learnt on an earlier call is never overwritten
+with an empty one.
+
+**Per-lead AI scripts.** Just before each lead is dialled, the calling queue
+calls llm-service `POST /script` with the business profile (or
+`settings.company`), the campaign's `settings.callScript` as `base_script`,
+and the lead's details. The service researches the lead
+(its stored data plus a best-effort fetch of its website, restricted to public
+addresses) and returns `{ research_summary, opening, call_goal, talking_points,
+discovery_questions, objection_handling }`. That result is saved on `Call.script`.
+The opener is spoken first, unless the campaign sets a fixed `greeting`; for
+Vapi numbers it is sent as `assistantOverrides.firstMessage`. The whole plan is
+then sent as `call_plan` with every `/chat` turn. If the LLM is unavailable,
+the call still goes ahead using the profile alone.
 
 ## Phone numbers: `modules/phone-numbers`
 
@@ -100,6 +147,8 @@ lead whose status is `new`.
 | DELETE | `/phone-numbers/:id` | 🔒 | | Remove |
 | POST | `/phone-numbers/:id/verify` | 🔒 | | Check the credentials with the provider |
 | POST | `/phone-numbers/:id/default` | 🔒 | | Make it the default caller number (must be verified) |
+| POST | `/phone-numbers/:id/own-number/start` | 🔒 | `{ method?: "sms" \| "call" }` | Own number (Jazz/Zong/...): Twilio calls it and returns `{ method: "call", code }` to type on the keypad; Telnyx texts it a code (`{ method: "sms" }`) |
+| POST | `/phone-numbers/:id/own-number/confirm` | 🔒 | `{ code? }` | Telnyx: submits the SMS code. Twilio: re-checks after the keypad code was entered. Returns the number with its new status |
 
 ## Analytics: `modules/analytics`
 
@@ -134,7 +183,7 @@ A custom domain that another agency already uses returns `409`.
 
 ## Telephony webhooks: `modules/calling`
 
-These are called by Twilio and Vapi, not by the frontend.
+These are called by Twilio, Telnyx and Vapi, not by the frontend.
 
 | Method | Path | Description |
 |---|---|---|
@@ -142,7 +191,11 @@ These are called by Twilio and Vapi, not by the frontend.
 | POST | `/twiml/inbound` | TwiML for inbound calls |
 | POST | `/twiml/status` | Twilio status callback; settles unanswered, busy and failed calls |
 | POST | `/vapi/webhook` | Vapi Server URL events; checks the `x-vapi-secret` header |
-| WS | `/audio-stream` (no `/api` prefix) | Twilio Media Streams: 8 kHz μ-law audio in both directions |
+| POST | `/telnyx/webhook` | Telnyx Call Control events (raw body); checks `telnyx-signature-ed25519` when the number has a public key; settles unanswered/busy calls |
+| WS | `/audio-stream` (no `/api` prefix) | Twilio Media Streams and Telnyx media streaming: 8 kHz μ-law audio in both directions |
+
+Every `/twiml/*` request must carry a valid `X-Twilio-Signature` (403 otherwise; `TWILIO_VALIDATE_WEBHOOKS=false` disables the check). The `/audio-stream` WebSocket (Twilio and Telnyx) closes any stream whose `start` lacks the per-call token the platform put in its TwiML `<Parameter>` / Telnyx `client_state`.
+
 
 ## Python services (internal)
 
@@ -154,4 +207,4 @@ The backend calls these over HTTP. Their URLs come from `*_SERVICE_URL` in
 | stt-tts-service | 8001 | `AiService.transcribeAudio`, `synthesizeSpeech` |
 | leads-service | 8002 | `LeadsService.scrapeAndSave` |
 | business-service | 8003 | `BusinessService` |
-| llm-service | 8004 | `AiService.generateResponse`, `qualifyLead` |
+| llm-service | 8004 | `AiService.generateResponse` (`/chat`), `qualifyLead` (`/qualify`), `generateCallScript` (`/script`), `generateCampaignScript` (`/campaign-script`), `extractCallData` (`/extract`) |

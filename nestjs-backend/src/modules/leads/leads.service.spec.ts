@@ -86,11 +86,20 @@ describe('LeadsService', () => {
 
   describe('scrapeAndSave', () => {
     it('returns empty result when scraping yields no leads', async () => {
-      mockAiService.scrapeLeads.mockResolvedValue([]);
+      mockAiService.scrapeLeads.mockResolvedValue({ leads: [], mode: 'live', message: '' });
 
       const result = await service.scrapeAndSave('u1', 'linkedin', 'CEO Dubai', 10);
 
-      expect(result).toEqual({ message: 'No leads found', count: 0, leads: [] });
+      expect(result).toEqual({ message: 'No leads found', count: 0, leads: [], mode: 'live' });
+    });
+
+    it('surfaces the leads service explanation when a live scrape finds nothing', async () => {
+      mockAiService.scrapeLeads.mockResolvedValue({ leads: [], mode: 'live', message: 'No live linkedin leads found' });
+
+      const result = await service.scrapeAndSave('u1', 'linkedin', 'CEO Dubai', 10);
+
+      expect(result.message).toBe('No live linkedin leads found');
+      expect(mockLeadRepo.save).not.toHaveBeenCalled();
     });
 
     it('saves each scraped lead with an AI-generated score', async () => {
@@ -98,7 +107,7 @@ describe('LeadsService', () => {
         firstName: 'Ahmed', lastName: 'Ali', email: 'ahmed@co.ae',
         jobTitle: 'CEO', engagement: 80,
       };
-      mockAiService.scrapeLeads.mockResolvedValue([raw]);
+      mockAiService.scrapeLeads.mockResolvedValue({ leads: [raw], mode: 'live', message: '' });
       mockAiService.scoreLead.mockResolvedValue(88);
       const saved = { id: 'l1', ...raw, score: 88 };
       mockLeadRepo.create.mockReturnValue(saved);
@@ -112,7 +121,7 @@ describe('LeadsService', () => {
     });
 
     it('passes correct platform_origin for linkedin to scoreLead', async () => {
-      mockAiService.scrapeLeads.mockResolvedValue([{ firstName: 'A', jobTitle: 'Manager' }]);
+      mockAiService.scrapeLeads.mockResolvedValue({ leads: [{ firstName: 'A', jobTitle: 'Manager' }], mode: 'live', message: '' });
       mockAiService.scoreLead.mockResolvedValue(60);
       mockLeadRepo.create.mockReturnValue({});
       mockLeadRepo.save.mockResolvedValue({});
@@ -125,7 +134,7 @@ describe('LeadsService', () => {
     });
 
     it('passes correct platform_origin for twitter to scoreLead', async () => {
-      mockAiService.scrapeLeads.mockResolvedValue([{ firstName: 'B', jobTitle: '' }]);
+      mockAiService.scrapeLeads.mockResolvedValue({ leads: [{ firstName: 'B', jobTitle: '' }], mode: 'live', message: '' });
       mockAiService.scoreLead.mockResolvedValue(30);
       mockLeadRepo.create.mockReturnValue({});
       mockLeadRepo.save.mockResolvedValue({});
@@ -138,7 +147,7 @@ describe('LeadsService', () => {
     });
 
     it('handles raw lead with missing name gracefully', async () => {
-      mockAiService.scrapeLeads.mockResolvedValue([{ name: 'John Doe', jobTitle: 'Manager' }]);
+      mockAiService.scrapeLeads.mockResolvedValue({ leads: [{ name: 'John Doe', jobTitle: 'Manager' }], mode: 'live', message: '' });
       mockAiService.scoreLead.mockResolvedValue(55);
       mockLeadRepo.create.mockReturnValue({});
       mockLeadRepo.save.mockResolvedValue({ id: 'l2' });
@@ -149,7 +158,7 @@ describe('LeadsService', () => {
     });
 
     it('sets has_email flag to 1 when email present', async () => {
-      mockAiService.scrapeLeads.mockResolvedValue([{ email: 'x@x.com' }]);
+      mockAiService.scrapeLeads.mockResolvedValue({ leads: [{ email: 'x@x.com' }], mode: 'live', message: '' });
       mockAiService.scoreLead.mockResolvedValue(70);
       mockLeadRepo.create.mockReturnValue({});
       mockLeadRepo.save.mockResolvedValue({});
@@ -162,7 +171,7 @@ describe('LeadsService', () => {
     });
 
     it('sets has_email flag to 0 when email absent', async () => {
-      mockAiService.scrapeLeads.mockResolvedValue([{ firstName: 'X' }]);
+      mockAiService.scrapeLeads.mockResolvedValue({ leads: [{ firstName: 'X' }], mode: 'live', message: '' });
       mockAiService.scoreLead.mockResolvedValue(30);
       mockLeadRepo.create.mockReturnValue({});
       mockLeadRepo.save.mockResolvedValue({});

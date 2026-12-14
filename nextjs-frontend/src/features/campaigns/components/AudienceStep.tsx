@@ -5,8 +5,9 @@ import type { CampaignWizard } from "../hooks/useCampaignWizard";
 export function AudienceStep({ wizard }: { wizard: CampaignWizard }) {
   const {
     selectedType, targetCount, targetAll, setTargetAll,
-    leads, leadsLoading, leadsError, selectedLeadIds, toggleLead, goToStep3, back,
+    leads, hiddenLeadCount, leadsLoading, leadsError, selectedLeadIds, toggleLead, goToStep3, back,
   } = wizard;
+  const channelWord = selectedType.id === "mixed" ? "these channels" : "this channel";
 
   return (
     <Card className="p-6 animate-slide-up">
@@ -21,8 +22,7 @@ export function AudienceStep({ wizard }: { wizard: CampaignWizard }) {
           <span className="text-sm text-mist-300 font-body">
             All unworked leads
             <span className="block text-xs text-mist-600 mt-0.5">
-              Every lead still marked “new”. Note that a second campaign started
-              this way will target the same people.
+              Every lead still marked “new” that no other campaign is already using on {channelWord}.
             </span>
           </span>
         </label>
@@ -37,6 +37,13 @@ export function AudienceStep({ wizard }: { wizard: CampaignWizard }) {
         </label>
       </div>
 
+      {hiddenLeadCount > 0 && (
+        <p className="text-xs text-mist-500 font-body mb-3">
+          {hiddenLeadCount} lead{hiddenLeadCount === 1 ? " is" : "s are"} hidden because another campaign already
+          uses {hiddenLeadCount === 1 ? "it" : "them"} on {channelWord}. Deleting that campaign makes them available again.
+        </p>
+      )}
+
       {!targetAll && (
         <div className="border border-ink-600 rounded-xl max-h-72 overflow-y-auto divide-y divide-ink-800/60 mb-4">
           {leadsLoading ? (
@@ -45,7 +52,9 @@ export function AudienceStep({ wizard }: { wizard: CampaignWizard }) {
             <div className="px-4 py-6 text-center text-neon-red text-sm font-body">{leadsError}</div>
           ) : leads.length === 0 ? (
             <div className="px-4 py-6 text-center text-mist-600 text-sm font-body">
-              No leads yet — find some on the Leads or Business Search page first.
+              {hiddenLeadCount
+                ? `Every lead is already in another campaign on ${channelWord} — find more on the Leads or Business Search page.`
+                : "No leads yet — find some on the Leads or Business Search page first."}
             </div>
           ) : (
             leads.map((l) => (

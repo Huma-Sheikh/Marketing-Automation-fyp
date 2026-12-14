@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 
 # Module-level copies of the config values so tests can monkeypatch them here.
 SCRAPE_MODE = config.SCRAPE_MODE
+SERPER_API_KEY = config.SERPER_API_KEY
 REQUEST_TIMEOUT = config.SCRAPE_TIMEOUT
 REQUEST_DELAY_RANGE = config.REQUEST_DELAY_RANGE
 
@@ -165,19 +166,198 @@ def _polite_sleep() -> None:
     time.sleep(random.uniform(*REQUEST_DELAY_RANGE))
 
 
+_SITE_RE = re.compile(r"site:(\S+)")
+
+
 def _ddg_search(query: str, max_results: int = 20) -> List[dict]:
-    """DuckDuckGo text search; returns [] if the package is missing or the search fails."""
+    """
+    Free metasearch via ``ddgs`` (results: {title, href, body}); [] if all fail.
+
+    Tries the engines in config.DDGS_BACKENDS one at a time and stops at the
+    first that returns a result from the ``site:`` in the query: each engine
+    bot-blocks (or ignores ``site:`` and serves ads) on different networks, so a
+    single engine is unreliable. The legacy ``duckduckgo_search`` package is used
+    only if ``ddgs`` isn't installed.
+    """
     try:
-        from duckduckgo_search import DDGS
+        from ddgs import DDGS
     except ImportError:
-        logger.warning("duckduckgo-search is not installed - web-search scrapers unavailable")
+        try:
+            from duckduckgo_search import DDGS
+        except ImportError:
+            logger.warning("ddgs is not installed - free web-search fallback unavailable")
+            return []
+        try:
+            return list(DDGS().text(query, max_results=max_results))
+        except Exception as e:
+            logger.warning("Free web search (duckduckgo_search) failed: %s", e)
+            return []
+
+    site = _SITE_RE.search(query)
+    site = site.group(1).rstrip("/") if site else ""
+    for backend in config.DDGS_BACKENDS:
+        try:
+            results = list(DDGS(timeout=REQUEST_TIMEOUT).text(query, max_results=max_results, backend=backend))
+        except Exception as e:  # ddgs raises when an engine returns nothing or blocks us
+            logger.info("ddgs engine %s: %s", backend, e)
+            continue
+        if not site or any(site in r.get("href", "") for r in results):
+            logger.info("ddgs engine %s returned %d results", backend, len(results))
+            return results
+    logger.warning("Free web search (ddgs) found nothing on any engine for: %s", query)
+    return []
+
+
+def _serper_search(query: str, max_results: int = 20) -> List[dict]:
+    """
+    Google results via the Serper.dev API, normalised to the DuckDuckGo shape
+    ({title, href, body}). Returns [] when no key is configured or the call fails.
+    """
+    if not SERPER_API_KEY:
         return []
     try:
-        with DDGS() as ddgs:
-            return list(ddgs.text(query, max_results=max_results))
-    except Exception as e:
-        logger.warning("DuckDuckGo search failed: %s", e)
+        r = requests.post(
+            config.SERPER_URL,
+            json={"q": query, "num": min(max(max_results, 10), 100)},
+            headers={"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"},
+            timeout=REQUEST_TIMEOUT,
+        )
+        if r.status_code != 200:
+            logger.warning("Serper search failed: HTTP %s %s", r.status_code, r.text[:200])
+            return []
+        return [
+            {"title": o.get("title", ""), "href": o.get("link", ""), "body": o.get("snippet", "")}
+            for o in r.json().get("organic", [])
+        ]
+    except (requests.RequestException, ValueError) as e:
+        logger.warning("Serper search failed: %s", e)
         return []
+
+
+def search_provider() -> str:
+    """Which web-search backend live scraping uses: 'serper' or the free 'ddgs' fallback."""
+    return "serper" if SERPER_API_KEY else "ddgs"
+
+
+def _web_search(query: str, max_results: int = 20) -> List[dict]:
+    """Serper when a key is set, else the free ddgs metasearch. Results: [{title, href, body}]."""
+    if SERPER_API_KEY:
+        return _serper_search(query, max_results)
+    return _ddg_search(query, max_results)
+
+
+def _dedupe(leads: List[ScrapedLead]) -> List[ScrapedLead]:
+    """Drop repeat profiles (search engines often list one profile twice)."""
+    seen, out = set(), []
+    for lead in leads:
+        key = (lead.profileUrl or f"{lead.firstName} {lead.lastName}").lower().rstrip("/")
+        if key not in seen:
+            seen.add(key)
+            out.append(lead)
+    return out
+
+
+# ── search-result parsers ────────────────────────────────────────────────────
+# Profile pages on LinkedIn / Facebook / Instagram / X answer anonymous requests
+# with a login wall, but their search-result title + snippet carry the public
+# headline (name, role, company, location, follower counts). These pure parsers
+# read that, so live scraping never has to fetch the blocked page itself.
+
+_TITLE_SUFFIX_RE = re.compile(
+    r"\s*[|\-–—•]\s*(LinkedIn|Facebook|Instagram|X|Twitter)(\s+photos and videos)?\s*$", re.I
+)
+_TITLE_SPLIT_RE = re.compile(r"\s+[|\-–—]\s+")
+# Some engines (seen with ddgs/yahoo) glue the next result's title onto this one:
+# 'Ali | SEO ...Omer Sohail' or 'Influx.pk | Lahore - FacebookMJ Digital'. Cut at
+# the first platform suffix or truncation mark so the tail never leaks into a field.
+_TITLE_BLEED_RE = re.compile(
+    r"(\s*[|\-–—•]\s*(?:LinkedIn|Facebook|Instagram|Twitter)(?=\S)|\s*(?:\.\.\.|…)).*$", re.I
+)
+
+
+def _clean_title(title: str) -> str:
+    """Strip a glued-on neighbour result and the trailing '| LinkedIn'-style suffix."""
+    title = _TITLE_BLEED_RE.sub("", title or "")
+    return _TITLE_SUFFIX_RE.sub("", title).strip()
+
+
+def parse_linkedin_result(result: dict) -> Optional[ScrapedLead]:
+    """'Ali Khan - Marketing Manager - Daraz | LinkedIn' + snippet -> lead."""
+    url = result.get("href", "")
+    if "linkedin.com/in/" not in url:
+        return None
+    title = _clean_title(result.get("title", ""))
+    parts = [p.strip() for p in _TITLE_SPLIT_RE.split(title) if p.strip()]
+    if not parts or "linkedin" in parts[0].lower() or len(parts[0]) > 60:
+        return None
+
+    first, last = split_name(parts[0])
+    job_title = parts[1] if len(parts) > 1 else ""
+    company = parts[2] if len(parts) > 2 else ""
+    if not company and " at " in job_title:
+        job_title, company = (s.strip() for s in job_title.split(" at ", 1))
+
+    body = result.get("body", "") or ""
+    location = ""
+    loc = re.search(r"Location:\s*([^·\n]+)", body)
+    if loc:
+        location = loc.group(1).strip(" .")
+    if not company:
+        exp = re.search(r"Experience:\s*([^·\n]+)", body)
+        if exp:
+            company = exp.group(1).strip(" .")
+
+    lead = ScrapedLead(
+        firstName=first, lastName=last, jobTitle=job_title, company=company,
+        location=location, bio=body, profileUrl=url, sourcePlatform="linkedin",
+    )
+    for key, value in extract_contacts(body).items():
+        setattr(lead, key, value)
+    return lead
+
+
+_HANDLE_TITLE_RE = re.compile(r"^(.*?)\s*\(@([\w.]{1,30})\)")
+_FOLLOWERS_RE = re.compile(r"([\d.,]+\s?[KM]?)\s+(?:followers|likes)", re.I)
+
+
+def parse_handle_result(result: dict, platform: str, domains: Tuple[str, ...]) -> Optional[ScrapedLead]:
+    """
+    X / Instagram / Facebook search result -> lead.
+    Titles look like 'Name (@handle) / X', 'Name (@handle) • Instagram photos and
+    videos' or 'Name | Lahore - Facebook'; snippets carry follower/like counts.
+    """
+    url = result.get("href", "")
+    if not any(d in url for d in domains):
+        return None
+    title = (result.get("title", "") or "").strip()
+    handle = ""
+    m = _HANDLE_TITLE_RE.match(title)
+    if m:
+        name, handle = m.group(1).strip(), m.group(2)
+    else:
+        name = _TITLE_SPLIT_RE.split(_clean_title(title))[0].strip()
+    if not name or platform in name.lower() or len(name) > 80:
+        return None
+
+    body = result.get("body", "") or ""
+    followers = 0
+    fm = _FOLLOWERS_RE.search(body)
+    if fm:
+        followers = parse_count(fm.group(1))
+
+    first, last = split_name(name)
+    lead = ScrapedLead(
+        firstName=first, lastName=last,
+        # Facebook / Instagram results are mostly business pages: the page name is the company.
+        company=name if platform in ("facebook", "instagram") else "",
+        bio=body, profileUrl=url, followers=followers,
+        engagement=estimate_engagement(followers), sourcePlatform=platform,
+    )
+    if handle and platform == "twitter":
+        lead.profileUrl = f"https://x.com/{handle}"
+    for key, value in extract_contacts(body).items():
+        setattr(lead, key, value)
+    return lead
 
 
 def _get(url: str) -> Optional[str]:
@@ -259,22 +439,24 @@ def _linkedin_from_jsonld(data: dict, url: str) -> ScrapedLead:
 
 
 def scrape_linkedin(query: str, max_results: int) -> List[ScrapedLead]:
-    """Find LinkedIn profiles via DuckDuckGo and parse each public page."""
-    ddg_query = f'site:linkedin.com/in/ "{query}"'
-    logger.info("LinkedIn search: %s", ddg_query)
+    """
+    Find LinkedIn profiles by web search and read each result's headline.
 
-    urls = [
-        r["href"] for r in _ddg_search(ddg_query, max_results=max_results * 2)
-        if "linkedin.com/in/" in r.get("href", "") and "linkedin.com/in/?" not in r["href"]
-    ][:max_results]
+    Profile pages themselves return LinkedIn's login wall to anonymous requests,
+    so only when a result can't be parsed do we try the page (parse_linkedin_profile).
+    """
+    search_query = f"site:linkedin.com/in {query}"
+    logger.info("LinkedIn search (%s): %s", search_provider(), search_query)
 
     leads = []
-    for url in urls:
-        lead = parse_linkedin_profile(_get(url), url)
+    for result in _web_search(search_query, max_results=max_results * 2):
+        lead = parse_linkedin_result(result)
+        if lead is None and "linkedin.com/in/" in result.get("href", ""):
+            lead = parse_linkedin_profile(_get(result["href"]), result["href"])
+            _polite_sleep()
         if lead and (lead.firstName or lead.company):
             leads.append(lead)
-        _polite_sleep()
-    return leads
+    return _dedupe(leads)[:max_results]
 
 
 # ── Twitter / X via Nitter ───────────────────────────────────────────────────
@@ -328,7 +510,15 @@ def _working_nitter() -> Optional[str]:
 
 
 def scrape_twitter(query: str, max_results: int) -> List[ScrapedLead]:
-    """Search Twitter/X users through a public Nitter mirror."""
+    """Find X/Twitter profiles by web search; public Nitter mirrors are the fallback."""
+    results = _web_search(f"site:x.com {query}", max_results=max_results * 2)
+    leads = [
+        lead for lead in (parse_handle_result(r, "twitter", ("x.com/", "twitter.com/")) for r in results)
+        if lead
+    ]
+    if leads:
+        return _dedupe(leads)[:max_results]
+
     base = _working_nitter()
     if not base:
         return []
@@ -372,19 +562,22 @@ def parse_social_page(html: str, platform: str, url: str = "") -> Optional[Scrap
 
 
 def _scrape_via_search(query: str, platform: str, site: str, max_results: int) -> List[ScrapedLead]:
-    """Find public pages on ``site`` via DuckDuckGo and parse their og: tags."""
-    urls = [
-        r["href"] for r in _ddg_search(f'site:{site} "{query}"', max_results=max_results * 2)
-        if site in r.get("href", "")
-    ][:max_results]
-
+    """
+    Find public pages on ``site`` by web search and read each result's title and
+    snippet; the page's og: tags are only fetched when the result can't be parsed.
+    """
     leads = []
-    for url in urls:
-        lead = parse_social_page(_get(url), platform, url)
+    for result in _web_search(f"site:{site} {query}", max_results=max_results * 2):
+        url = result.get("href", "")
+        if site not in url:
+            continue
+        lead = parse_handle_result(result, platform, (site,))
+        if lead is None:
+            lead = parse_social_page(_get(url), platform, url)
+            _polite_sleep()
         if lead:
             leads.append(lead)
-        _polite_sleep()
-    return leads
+    return _dedupe(leads)[:max_results]
 
 
 def scrape_facebook(query: str, max_results: int) -> List[ScrapedLead]:

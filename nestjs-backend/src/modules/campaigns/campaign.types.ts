@@ -1,7 +1,10 @@
+import type { CampaignScript } from '../ai/ai.types';
+
 /** Delivery channels a campaign can use. `mixed` uses all three. */
 export const CAMPAIGN_TYPES = ['call', 'email', 'sms', 'mixed'] as const;
 export type CampaignType = (typeof CAMPAIGN_TYPES)[number];
 export type CampaignChannel = Exclude<CampaignType, 'mixed'>;
+export const CAMPAIGN_CHANNELS: CampaignChannel[] = ['call', 'email', 'sms'];
 
 export const CAMPAIGN_STATUSES = ['draft', 'running', 'paused', 'completed'] as const;
 export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
@@ -29,6 +32,13 @@ export interface CampaignSettings {
   callEndHour?: number;
   /** Per-campaign override of the tenant's sales profile (see User.salesProfile). */
   company?: Record<string, any>;
+  /**
+   * The campaign call script: written by the AI from the onboarding profile
+   * when the wizard opens, then reviewed/edited by the tenant. Each lead's
+   * script is tailored from it, and its collect_fields are extracted from
+   * every call transcript and stored on the Call and the Lead.
+   */
+  callScript?: CampaignScript;
 
   // Email / SMS
   emailSubject?: string;

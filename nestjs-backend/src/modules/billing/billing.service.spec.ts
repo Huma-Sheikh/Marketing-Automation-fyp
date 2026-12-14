@@ -1,8 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
-import { BadRequestException } from '@nestjs/common';
-import { BillingService } from './billing.service';
+import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { BillingService, isUsableStripeKey } from './billing.service';
 import { Subscription } from '../../database/entities/subscription.entity';
 import { User } from '../../database/entities/user.entity';
 
@@ -82,7 +82,30 @@ describe('BillingService', () => {
 
   // ─── createCheckoutSession ────────────────────────────────────────────────────
 
+  describe('isUsableStripeKey', () => {
+    it('accepts real-looking test/live/restricted keys', () => {
+      expect(isUsableStripeKey('sk_test_51Habc123')).toBe(true);
+      expect(isUsableStripeKey('sk_live_51Habc123')).toBe(true);
+      expect(isUsableStripeKey('rk_test_51Habc123')).toBe(true);
+    });
+    it('rejects missing keys and .env.example placeholders', () => {
+      expect(isUsableStripeKey(undefined)).toBe(false);
+      expect(isUsableStripeKey('')).toBe(false);
+      expect(isUsableStripeKey('sk_test_xxxxxxxxxxxxxxxxxxxxxxxxxxxx')).toBe(false);
+      expect(isUsableStripeKey('sk_test_placeholder')).toBe(false);
+      expect(isUsableStripeKey('pk_test_51Habc123')).toBe(false);
+    });
+  });
+
   describe('createCheckoutSession', () => {
+    it('returns 503 (not a Stripe 500) when the secret key is a placeholder', async () => {
+      mockConfig.get.mockImplementation((key: string) =>
+        key === 'STRIPE_SECRET_KEY' ? 'sk_test_placeholder' : 'price_starter');
+      await expect(
+        service.createCheckoutSession('u1', 'starter', 'http://success', 'http://cancel'),
+      ).rejects.toThrow(ServiceUnavailableException);
+    });
+
     it('throws BadRequestException for unknown plan', async () => {
       mockConfig.get.mockReturnValue(undefined);
 
@@ -234,6 +257,24 @@ describe('BillingService', () => {
       mockSubRepo.findOne.mockResolvedValue({ status: 'active', plan: 'free', callsThisMonth: 99 });
 
       expect(await service.canMakeCall('u1')).toBe(false);
+    });
+
+    it('rolls the free plan over to a new month once its period has ended', async () => {
+      mockSubRepo.findOne.mockResolvedValue({
+        userId: 'u1', status: 'active', plan: 'free', callsThisMonth: 50, currentPeriodEnd: new Date(Date.now() - 1000),
+      });
+
+      expect(await service.canMakeCall('u1')).toBe(true);
+      expect(mockSubRepo.update).toHaveBeenCalledWith({ userId: 'u1' }, expect.objectContaining({ callsThisMonth: 0 }));
+    });
+
+    it('keeps the free plan count within the current period', async () => {
+      mockSubRepo.findOne.mockResolvedValue({
+        userId: 'u1', status: 'active', plan: 'free', callsThisMonth: 50, currentPeriodEnd: new Date(Date.now() + 86_400_000),
+      });
+
+      expect(await service.canMakeCall('u1')).toBe(false);
+      expect(mockSubRepo.update).not.toHaveBeenCalled();
     });
 
     it('returns true for trialing status', async () => {

@@ -4,3 +4,6 @@ __pycache__
 *.pyc
 .pytest_cache
 .git
+# Weights are bind-mounted by docker-compose; keep them out of the image
+/model
+/models

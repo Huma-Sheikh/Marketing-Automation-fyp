@@ -43,8 +43,10 @@ export class SmsQueueProcessor {
 
   @Process({ name: JOBS.sendSms, concurrency: 3 })
   async send(job: Job<SmsJobData>) {
-    const { lead, template } = job.data;
-    const sent = await this.smsService.sendToLead(lead, template);
+    const { lead, template, userId, phoneNumberId } = job.data;
+    // Jobs queued before SMS followed the caller number carry no userId and
+    // keep going out on the platform Twilio account.
+    const sent = await this.smsService.sendToLead(lead, template, userId ? { userId, phoneNumberId } : undefined);
     if (!sent) throw new Error(`SMS to ${lead?.phone ?? 'unknown'} failed`);
     return { sent: true };
   }

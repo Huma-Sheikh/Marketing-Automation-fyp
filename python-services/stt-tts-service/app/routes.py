@@ -3,10 +3,18 @@
 Response contract (relied on by nestjs-backend):
 * ``/stt`` always answers 200; inference failures return ``{"text": "", "error": ...}``.
 * ``/tts`` always answers 200 with ``audio/wav``; failures return a short silence.
+
+Inference runs in FastAPI's threadpool, never on the event loop: Whisper and
+VITS block for seconds on a CPU, and on the loop they froze every other
+request (GET /health included, so the dashboard showed the service as down
+mid-call). One lock per model keeps concurrent calls from loading or running
+the same model twice at once.
 """
 import logging
+import threading
 
 from fastapi import APIRouter, File, Form, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
 from app import models
@@ -20,6 +28,19 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 WAV_MEDIA_TYPE = "audio/wav"
+
+stt_lock = threading.Lock()
+tts_lock = threading.Lock()
+
+
+def _transcribe_locked(audio_bytes: bytes, language: str) -> str:
+    with stt_lock:
+        return transcribe_audio(audio_bytes, language)
+
+
+def _synthesize_locked(text: str, lang: str) -> bytes:
+    with tts_lock:
+        return synthesize_speech(text, lang)
 
 
 @router.get("/health")
@@ -45,7 +66,7 @@ async def transcribe(audio: UploadFile = File(...), language: str = Form(DEFAULT
 
     try:
         audio_bytes = await audio.read()
-        text = transcribe_audio(audio_bytes, language)
+        text = await run_in_threadpool(_transcribe_locked, audio_bytes, language)
         return {"text": text, "language": language, "mode": "production"}
     except Exception as e:
         logger.error("STT error: %s", e)
@@ -53,7 +74,7 @@ async def transcribe(audio: UploadFile = File(...), language: str = Form(DEFAULT
 
 
 @router.post("/tts")
-async def synthesize(request: TTSRequest):
+def synthesize(request: TTSRequest):
     """Convert text to audio using the fine-tuned per-language VITS/MMS model."""
     if not models.tts_model:
         # STUB: Return minimal valid WAV silence
@@ -62,7 +83,7 @@ async def synthesize(request: TTSRequest):
 
     lang = resolve_voice(request.language)
     try:
-        wav_bytes = synthesize_speech(request.text, lang)
+        wav_bytes = _synthesize_locked(request.text, lang)
         return Response(content=wav_bytes, media_type=WAV_MEDIA_TYPE)
     except Exception as e:
         logger.error("TTS error: %s", e)

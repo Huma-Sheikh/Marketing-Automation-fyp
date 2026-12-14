@@ -17,7 +17,7 @@ export default function BillingSuccessPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-ink-950 relative overflow-hidden">
       <div className="absolute inset-0 bg-grid-ink bg-grid opacity-50" />
-      <div className="absolute w-96 h-96 rounded-full blur-3xl opacity-20 animate-float" style={{ background: "radial-gradient(#10B981,transparent)", left: "30%", top: "20%" }} />
+      <div className="absolute w-96 h-96 rounded-full blur-3xl opacity-20 animate-float" style={{ background: "radial-gradient(#157A4F,transparent)", left: "30%", top: "20%" }} />
       <div className="relative z-10 glass rounded-2xl p-12 text-center max-w-md shadow-card">
         <div className="text-6xl mb-5 animate-float">🎉</div>
         <h1 className="font-display font-bold text-2xl text-mist-100 mb-2">Payment Successful!</h1>

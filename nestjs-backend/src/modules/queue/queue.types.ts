@@ -34,4 +34,8 @@ export interface SmsJobData {
   lead: OutreachLead;
   template: string;
   campaignId: string;
+  /** The tenant, so the SMS goes out on their caller number's provider. */
+  userId?: string;
+  /** The campaign's caller number; absent = the tenant's default number. */
+  phoneNumberId?: string;
 }

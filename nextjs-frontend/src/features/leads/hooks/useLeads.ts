@@ -32,7 +32,13 @@ export function useLeads(statusFilter = "") {
     setScraping(true); setError("");
     try {
       const res = await leadsApi.scrape(platform, query, 100);
-      setLeads((prev) => [...(res.leads || []), ...prev]);
+      const found = res.leads || [];
+      setLeads((prev) => [...found, ...prev]);
+      if (found.length) {
+        toast.success(`${found.length} ${res.mode === "live" ? "live " : ""}lead${found.length === 1 ? "" : "s"} found on ${platform}`);
+      } else {
+        toast.info(res.message || "No leads found");
+      }
     } catch (e) { setError(getErrorMessage(e)); }
     finally { setScraping(false); }
   };

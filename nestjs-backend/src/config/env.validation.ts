@@ -51,6 +51,16 @@ export class EnvironmentVariables {
   @Transform(({ value }) => Number(value)) @IsInt()
   REDIS_PORT = 6379;
 
+  /** Full connection string; overrides HOST/PORT/PASSWORD. rediss:// = TLS (Upstash, Redis Cloud). */
+  @IsOptional() @IsString() REDIS_URL?: string;
+  @IsOptional() @IsString() REDIS_PASSWORD?: string;
+  @IsOptional() @IsString() REDIS_USERNAME?: string;
+  @Transform(toBool) @IsBoolean()
+  REDIS_TLS = false;
+
+  /** Max JSON/form body size, e.g. 10mb. */
+  @IsString() BODY_LIMIT = '10mb';
+
   // ── Auth ──────────────────────────────────────────────────────────────────
   @IsString()
   @MinLength(32, {
@@ -78,10 +88,54 @@ export class EnvironmentVariables {
   @IsOptional() @IsString() TWILIO_ACCOUNT_SID?: string;
   @IsOptional() @IsString() TWILIO_AUTH_TOKEN?: string;
   @IsOptional() @IsString() TWILIO_PHONE_NUMBER?: string;
+  /** Reject Twilio webhooks without a valid X-Twilio-Signature. Turn off only to debug a proxy. */
+  @Transform(toBool) @IsBoolean()
+  TWILIO_VALIDATE_WEBHOOKS = true;
+  /** Answering-machine detection: '' (off, default), 'Enable' or 'DetectMessageEnd'. Adds delay + cost. */
+  @IsOptional() @IsIn(['', 'Enable', 'DetectMessageEnd'])
+  TWILIO_MACHINE_DETECTION?: string;
+
+  // ── Asterisk (own SIM via GSM gateway / local SIP trunk) ──────────────────
+  /** Platform Asterisk REST interface, e.g. http://127.0.0.1:8088. Tenants can enter their own instead. */
+  @IsOptional() @IsString() ASTERISK_ARI_URL?: string;
+  @IsString() ASTERISK_ARI_USERNAME = 'ai-agent';
+  @IsOptional() @IsString() ASTERISK_ARI_PASSWORD?: string;
+  /** Dialplan context that runs AudioSocket once the lead answers. */
+  @IsString() ASTERISK_CONTEXT = 'ai-agent';
+  /** Base the dialplan CURLs for unanswered-call status; default http://127.0.0.1:PORT/api. */
+  @IsOptional() @IsString() ASTERISK_CALLBACK_URL?: string;
+  /** Start the AudioSocket TCP server Asterisk streams answered calls to. */
+  @Transform(toBool) @IsBoolean()
+  AUDIOSOCKET_ENABLED = true;
+  @Transform(({ value }) => Number(value)) @IsInt() @Min(1) @Max(65535)
+  AUDIOSOCKET_PORT = 9093;
+  /** 127.0.0.1 = Asterisk on this server. 0.0.0.0 only behind a firewall that admits just the Asterisk host. */
+  @IsString() AUDIOSOCKET_BIND_HOST = '127.0.0.1';
+  /** host:port Asterisk dials for AudioSocket; default 127.0.0.1:AUDIOSOCKET_PORT. */
+  @IsOptional() @IsString() AUDIOSOCKET_ADVERTISE_ADDRESS?: string;
+
+  // ── Calling window ────────────────────────────────────────────────────────
+  /** IANA timezone the calling hours are judged in (servers run on UTC). */
+  @IsString() CALL_TIMEZONE = 'Asia/Karachi';
+  /** Default calling window [start, end) in CALL_TIMEZONE; campaigns can override. 0 and 24 = any time. */
+  @Transform(({ value }) => Number(value)) @IsInt() @Min(0) @Max(23)
+  CALL_START_HOUR = 9;
+  @Transform(({ value }) => Number(value)) @IsInt() @Min(1) @Max(24)
+  CALL_END_HOUR = 18;
+
+  // ── AI service time budgets (ms) ──────────────────────────────────────────
+  // A live phone turn waits on these. CPU-only hosts need more than a GPU box;
+  // too low and the agent says "technical difficulty" instead of answering.
+  @Transform(({ value }) => Number(value)) @IsInt() @Min(1000) AI_TIMEOUT_STT_MS = 20_000;
+  @Transform(({ value }) => Number(value)) @IsInt() @Min(1000) AI_TIMEOUT_TTS_MS = 20_000;
+  @Transform(({ value }) => Number(value)) @IsInt() @Min(1000) AI_TIMEOUT_CHAT_MS = 20_000;
+  @Transform(({ value }) => Number(value)) @IsInt() @Min(1000) AI_TIMEOUT_QUALIFY_MS = 30_000;
+  @Transform(({ value }) => Number(value)) @IsInt() @Min(1000) AI_TIMEOUT_SCRIPT_MS = 60_000;
 
   // ── Email (optional) ──────────────────────────────────────────────────────
   @IsOptional() @IsString() RESEND_API_KEY?: string;
-  @IsString() EMAIL_FROM = 'noreply@example.com';
+  /** Resend's shared sender works on the free plan without a domain (only to your own address). */
+  @IsString() EMAIL_FROM = 'onboarding@resend.dev';
 
   // ── Billing (optional) ────────────────────────────────────────────────────
   @IsOptional() @IsString() STRIPE_SECRET_KEY?: string;

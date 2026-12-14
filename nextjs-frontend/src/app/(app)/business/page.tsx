@@ -11,7 +11,7 @@ export default function BusinessPage() {
 
   return (
     <>
-      <PageHeader title="Business Search" subtitle="Google Places · RoBERTa review sentiment · DistilBERT category model" />
+      <PageHeader title="Business Search" subtitle="Google Places · Serper Maps · OpenStreetMap · RoBERTa review sentiment · DistilBERT category model" />
 
       {/* Search panel */}
       <Card className="p-6 mb-6 border border-electric-500/10">
@@ -40,7 +40,7 @@ export default function BusinessPage() {
                 value={s.freeLocation}
                 onChange={(e) => s.setFreeLocation(e.target.value)}
                 placeholder="e.g. Manchester, United Kingdom"
-                className="input-glow mt-2 w-full bg-ink-800 border border-ink-600 rounded-xl px-4 py-3 text-mist-100 text-sm font-body placeholder-ink-600"
+                className="input-glow mt-2 w-full bg-ink-800 border border-ink-600 rounded-xl px-4 py-3 text-mist-100 text-sm font-body placeholder-mist-600"
               />
             )}
           </div>
@@ -79,9 +79,24 @@ export default function BusinessPage() {
         <Alert appearance="inline" className="mt-3">{s.error}</Alert>
       </Card>
 
+      {/* Where the results came from; demo data is flagged loudly. */}
+      {s.searched && s.source && s.source.source !== "none" && s.source.source !== "unavailable" && (
+        <Alert variant={s.source.isDemo ? "error" : s.source.source === "google" ? "success" : "warning"} className="mb-4">
+          <span>
+            <strong>{s.source.isDemo ? "Demo data: not real businesses." : `Live data from ${s.source.label}.`}</strong>
+            {s.source.message && <span className="block text-xs opacity-80 mt-1 break-words">{s.source.message}</span>}
+          </span>
+        </Alert>
+      )}
+      {s.searched && s.source?.source === "none" && s.source.message && (
+        <Alert variant="warning" className="mb-4">
+          <span className="text-xs break-words">{s.source.message}</span>
+        </Alert>
+      )}
+
       {/* Results header */}
       {s.searched && (
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <span className="font-mono text-xs text-mist-600">
             {s.results.length} businesses · {s.callableCount} with a phone number
           </span>

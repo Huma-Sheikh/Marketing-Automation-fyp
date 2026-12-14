@@ -1,0 +1,7 @@
+# Optional: keyless DuckDuckGo Maps business source (app/free_sources.py).
+# Pinned as a pair: newer primp releases drop the browser profiles 6.3.7 asks
+# for, and older duckduckgo-search releases need a Rust toolchain to build.
+# primp 0.9.1 ships wheels for x86_64 Linux/Windows/macOS but not ARM Linux, so
+# the Dockerfile installs this file best-effort; without it the source is skipped.
+duckduckgo-search==6.3.7
+primp==0.9.1

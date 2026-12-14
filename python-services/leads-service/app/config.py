@@ -12,6 +12,18 @@ SCORER_PATH: str = os.path.join(MODEL_DIR, "scorer", "xgboost_scorer.joblib")
 SCRAPE_MODE: str = os.getenv("SCRAPE_MODE", "demo").lower()
 # Per-request HTTP timeout (seconds) used by the live scrapers.
 SCRAPE_TIMEOUT: int = int(os.getenv("SCRAPE_TIMEOUT", "12"))
+# Serper.dev Google-search API key. When set, live scraping searches through it
+# (reliable, real-time); when empty it falls back to DuckDuckGo, which often
+# blocks automated requests. https://serper.dev
+SERPER_API_KEY: str = os.getenv("SERPER_API_KEY", "").strip()
+SERPER_URL: str = "https://google.serper.dev/search"
+# Engines the free ddgs fallback tries, in order, until one returns results from
+# the searched site. Engines bot-block differently per network; measured from a
+# Pakistani ISP: yahoo served Facebook + Instagram, bing Facebook, google/yandex
+# Instagram, while brave/duckduckgo/mojeek/startpage returned nothing.
+DDGS_BACKENDS: Tuple[str, ...] = tuple(
+    b.strip() for b in os.getenv("DDGS_BACKENDS", "yahoo,bing,google,yandex,auto").split(",") if b.strip()
+) or ("auto",)
 
 # ── Scraping / enrichment constants ───────────────────────────────────────────
 REQUEST_DELAY_RANGE: Tuple[float, float] = (2.5, 4.5)  # polite delay between requests (s)

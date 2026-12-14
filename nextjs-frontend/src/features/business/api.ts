@@ -1,7 +1,7 @@
 import { http } from "@/lib/http";
 import type { BusinessQuery, BusinessSearchResult, Region } from "./types";
 
-/** Google Places business search endpoints. */
+/** Business search endpoints (Google Places or merged free sources). */
 export const businessApi = {
   regions: () => http.get<Region[]>("/business/regions"),
   search: (query: BusinessQuery) => http.post<BusinessSearchResult>("/business/search", query),

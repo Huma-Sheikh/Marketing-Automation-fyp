@@ -11,7 +11,10 @@ import { User } from '../../database/entities/user.entity';
 import { AiModule } from '../ai/ai.module';
 import { PhoneNumbersModule } from '../phone-numbers/phone-numbers.module';
 import { VapiWebhookController } from './vapi-webhook.controller';
+import { TelnyxWebhookController } from './telnyx-webhook.controller';
 import { QUEUES } from '../queue/queue.constants';
+import { AsteriskAudioSocketServer } from './asterisk-audiosocket.server';
+import { AsteriskWebhookController } from './asterisk-webhook.controller';
 
 @Module({
   imports: [
@@ -20,8 +23,8 @@ import { QUEUES } from '../queue/queue.constants';
     AiModule,
     PhoneNumbersModule,
   ],
-  providers: [CallingService, TwilioMediaStreamServer],
-  controllers: [TwimlController, VapiWebhookController],
+  providers: [CallingService, TwilioMediaStreamServer, AsteriskAudioSocketServer],
+  controllers: [TwimlController, VapiWebhookController, TelnyxWebhookController, AsteriskWebhookController],
   exports: [CallingService],
 })
 export class CallingModule {}

@@ -6,8 +6,8 @@ import axios from 'axios';
 import { PhoneNumber } from '../../database/entities/phone-number.entity';
 import { CredentialCipher } from './credential-cipher';
 import {
-  CARRIERS, PROVIDERS, ProviderId, VAPI_API_BASE,
-  createTwilioClient, findCarrier, findProvider, normalisePhoneNumber,
+  CARRIERS, PROVIDERS, ProviderId, SMS_CAPABLE_PROVIDERS, TELNYX_API_BASE, VAPI_API_BASE,
+  createTwilioClient, findCarrier, findProvider, isValidAsteriskDialString, normalisePhoneNumber,
 } from './providers';
 
 export interface PhoneNumberInput {
@@ -30,15 +30,67 @@ export type DialRoute =
       byocTrunkSid?: string;
     }
   | {
+      provider: 'telnyx';
+      phoneNumberId: string;
+      from: string;
+      apiKey: string;
+      connectionId: string;
+    }
+  | {
       provider: 'vapi';
       phoneNumberId: string;
       from: string;
       apiKey: string;
       vapiPhoneNumberId: string;
       assistantId: string;
+    }
+  | {
+      provider: 'asterisk';
+      phoneNumberId: string;
+      from: string;
+      /** e.g. PJSIP/{national}@gsm-gateway — filled with the lead's number per call. */
+      dialString: string;
+      ari: AsteriskAri;
     };
 
+/** Everything the SMS sender needs to text from a tenant's number (see resolveSmsRoute). */
+export type SmsRoute =
+  | {
+      /** Twilio numbers and BYOC trunks: both live on a Twilio account. */
+      provider: 'twilio';
+      phoneNumberId: string;
+      from: string;
+      /** Absent = the platform's Twilio account. */
+      accountSid?: string;
+      authToken?: string;
+      /** When set, Twilio picks the sender from this service instead of `from`. */
+      messagingServiceSid?: string;
+    }
+  | {
+      provider: 'telnyx';
+      phoneNumberId: string;
+      from: string;
+      apiKey: string;
+      /** When set, Telnyx sends from this profile's number pool instead of `from`. */
+      messagingProfileId?: string;
+    };
+
+/** How the backend reaches an Asterisk REST Interface (tenant's own, else the platform's). */
+export interface AsteriskAri {
+  url: string;
+  username: string;
+  password: string;
+}
+
 const MAX_CREDENTIAL_LENGTH = 512;
+
+/** What the settings page shows after "Send code" on a number the tenant owns. */
+export interface OwnNumberChallenge {
+  method: 'call' | 'sms';
+  /** Twilio only: the code the owner types on the keypad when Twilio rings them. */
+  code?: string;
+  message: string;
+}
 
 @Injectable()
 export class PhoneNumbersService {
@@ -162,6 +214,84 @@ export class PhoneNumbersService {
    * default number is used; null means "no number attached, use the platform's".
    */
   async resolveDialRoute(userId: string, phoneNumberId?: string | null): Promise<DialRoute | null> {
+    const found = await this.findCampaignNumber(userId, phoneNumberId);
+    if (!found) return null;
+    const { row, creds } = found;
+
+    if (row.provider === 'telnyx') {
+      return {
+        provider: 'telnyx', phoneNumberId: row.id, from: row.number,
+        apiKey: creds.apiKey, connectionId: creds.connectionId,
+      };
+    }
+    if (row.provider === 'vapi') {
+      return {
+        provider: 'vapi', phoneNumberId: row.id, from: row.number,
+        apiKey: creds.apiKey, vapiPhoneNumberId: creds.phoneNumberId, assistantId: creds.assistantId,
+      };
+    }
+    if (row.provider === 'asterisk') {
+      const ari = this.ariFor(creds);
+      if (!ari) {
+        throw new BadRequestException(`No Asterisk configured for ${row.number} — enter the ARI URL in Settings or set ASTERISK_ARI_URL`);
+      }
+      return { provider: 'asterisk', phoneNumberId: row.id, from: row.number, dialString: creds.dialString, ari };
+    }
+    return {
+      provider: row.provider as 'twilio' | 'sip_trunk',
+      phoneNumberId: row.id,
+      from: row.number,
+      accountSid: creds.accountSid || undefined,
+      authToken: creds.authToken || undefined,
+      byocTrunkSid: creds.byocTrunkSid || undefined,
+    };
+  }
+
+  /**
+   * How a campaign's SMS go out: on the same number and provider account the
+   * campaign calls from, so a tenant who connected Telnyx or Twilio for calls
+   * does not also need the platform's Twilio keys for texts.
+   *
+   * Same selection rules as resolveDialRoute (explicit id must be verified,
+   * else the tenant default). Returns `route: null` when the platform's own
+   * Twilio should send instead — no number attached, or a provider that cannot
+   * text (Asterisk, Vapi) — with `reason` saying why.
+   */
+  async resolveSmsRoute(userId: string, phoneNumberId?: string | null): Promise<{ route: SmsRoute | null; reason: string }> {
+    const found = await this.findCampaignNumber(userId, phoneNumberId);
+    if (!found) return { route: null, reason: 'No number of yours is attached' };
+    const { row, creds } = found;
+
+    if (!SMS_CAPABLE_PROVIDERS.includes(row.provider as ProviderId)) {
+      const name = row.provider === 'asterisk' ? 'Asterisk' : row.provider === 'vapi' ? 'Vapi' : row.provider;
+      return { route: null, reason: `${row.number} is connected through ${name}, which cannot send SMS` };
+    }
+    if (row.provider === 'telnyx') {
+      return {
+        route: {
+          provider: 'telnyx', phoneNumberId: row.id, from: row.number,
+          apiKey: creds.apiKey, messagingProfileId: creds.messagingProfileId || undefined,
+        },
+        reason: '',
+      };
+    }
+    return {
+      route: {
+        provider: 'twilio', phoneNumberId: row.id, from: row.number,
+        accountSid: creds.accountSid || undefined,
+        authToken: creds.authToken || undefined,
+        messagingServiceSid: creds.messagingServiceSid || undefined,
+      },
+      reason: '',
+    };
+  }
+
+  /**
+   * The number a campaign sends from: the explicit pick (must belong to the
+   * tenant and be verified — never silently swapped for another caller ID),
+   * else the tenant's verified default, else null.
+   */
+  private async findCampaignNumber(userId: string, phoneNumberId?: string | null) {
     let row: PhoneNumber | null;
     if (phoneNumberId) {
       row = await this.repo.findOne({ where: { id: phoneNumberId, userId } });
@@ -178,21 +308,98 @@ export class PhoneNumbersService {
     if (!creds) {
       throw new BadRequestException(`Stored credentials for ${row.number} can no longer be read — re-enter them in Settings`);
     }
+    return { row, creds };
+  }
 
-    if (row.provider === 'vapi') {
-      return {
-        provider: 'vapi', phoneNumberId: row.id, from: row.number,
-        apiKey: creds.apiKey, vapiPhoneNumberId: creds.phoneNumberId, assistantId: creds.assistantId,
-      };
+  /**
+   * The Twilio auth token that signs webhooks for calls on this number: the
+   * tenant's own account when they attached one, else null (= the platform's).
+   */
+  async getTwilioAuthToken(phoneNumberId: string): Promise<string | null> {
+    const row = await this.repo.findOne({ where: { id: phoneNumberId } });
+    if (!row || (row.provider !== 'twilio' && row.provider !== 'sip_trunk')) return null;
+    return this.safeDecrypt(row)?.authToken || null;
+  }
+
+  /** The tenant's Telnyx Ed25519 public key (base64), or null when they did not give one. */
+  async getTelnyxPublicKey(phoneNumberId: string): Promise<string | null> {
+    const row = await this.repo.findOne({ where: { id: phoneNumberId } });
+    if (!row || row.provider !== 'telnyx') return null;
+    return this.safeDecrypt(row)?.publicKey || null;
+  }
+
+  // ── Own-number verification (Jazz/Zong/... SIM as caller ID) ──────────────
+
+  /**
+   * Starts verifying a number the tenant already owns, from inside the app.
+   * Twilio phones the number and the owner types the 6-digit code returned
+   * here; Telnyx texts a code that the owner sends back via confirmOwnNumber.
+   */
+  async startOwnNumberVerification(userId: string, id: string, method?: 'sms' | 'call'): Promise<OwnNumberChallenge> {
+    const row = await this.findOwned(userId, id);
+    const creds = this.safeDecrypt(row);
+    if (!creds) throw new BadRequestException('Stored credentials can no longer be read — re-enter them');
+
+    try {
+      if (row.provider === 'twilio') {
+        const client = this.twilioClientFor(creds);
+        if (!client) throw new BadRequestException('No Twilio account configured — enter your Account SID and Auth Token first');
+        const request = await client.validationRequests.create({
+          phoneNumber: row.number,
+          friendlyName: (row.label || `Caller ID ${row.number}`).slice(0, 64),
+        });
+        return {
+          method: 'call',
+          code: String(request.validationCode),
+          message: `Twilio is calling ${row.number} now. Answer it and type ${request.validationCode} on the keypad, then press "I entered the code".`,
+        };
+      }
+      if (row.provider === 'telnyx') {
+        const how = method === 'call' ? 'call' : 'sms';
+        await axios.post(
+          `${TELNYX_API_BASE}/verified_numbers`,
+          { phone_number: row.number, verification_method: how },
+          { headers: { Authorization: `Bearer ${creds.apiKey}` }, timeout: 15_000 },
+        );
+        return {
+          method: how,
+          message: how === 'sms'
+            ? `Telnyx has texted a code to ${row.number}. Enter it below.`
+            : `Telnyx is calling ${row.number} with a code. Enter it below.`,
+        };
+      }
+    } catch (err) {
+      if (err instanceof BadRequestException) throw err;
+      throw new BadRequestException(this.describeProviderError(err));
     }
-    return {
-      provider: row.provider as 'twilio' | 'sip_trunk',
-      phoneNumberId: row.id,
-      from: row.number,
-      accountSid: creds.accountSid || undefined,
-      authToken: creds.authToken || undefined,
-      byocTrunkSid: creds.byocTrunkSid || undefined,
-    };
+    throw new BadRequestException('This connection type is verified with its provider credentials, not a code');
+  }
+
+  /** Finishes own-number verification, then re-runs the normal provider check. */
+  async confirmOwnNumber(userId: string, id: string, code?: string) {
+    const row = await this.findOwned(userId, id);
+    if (row.provider === 'telnyx') {
+      const clean = String(code ?? '').replace(/\D/g, '');
+      if (!clean) throw new BadRequestException('Enter the code Telnyx sent you');
+      const creds = this.safeDecrypt(row);
+      if (!creds) throw new BadRequestException('Stored credentials can no longer be read — re-enter them');
+      try {
+        await axios.post(
+          `${TELNYX_API_BASE}/verified_numbers/${encodeURIComponent(row.number)}/actions/verify`,
+          { verification_code: clean },
+          { headers: { Authorization: `Bearer ${creds.apiKey}` }, timeout: 15_000 },
+        );
+      } catch (err) {
+        const status = err?.response?.status;
+        throw new BadRequestException(
+          status === 400 || status === 422
+            ? 'That code was not accepted — check it, or press "Send code" again'
+            : this.describeProviderError(err),
+        );
+      }
+    }
+    // Twilio has nothing to submit: the owner typed the code on the call.
+    return this.runVerification(row);
   }
 
   /** The Vapi Server URL secret for a number, or null when none is configured. */
@@ -237,6 +444,8 @@ export class PhoneNumbersService {
 
   private async checkWithProvider(row: PhoneNumber, creds: Record<string, string>): Promise<{ ok: boolean; message: string }> {
     if (row.provider === 'vapi') return this.checkVapi(row.number, creds);
+    if (row.provider === 'telnyx') return this.checkTelnyx(row.number, creds);
+    if (row.provider === 'asterisk') return this.checkAsterisk(creds);
 
     const client = this.twilioClientFor(creds);
     if (!client) {
@@ -254,7 +463,7 @@ export class PhoneNumbersService {
     if (callerIds.length) return { ok: true, message: 'Verified caller ID on the Twilio account.' };
     return {
       ok: false,
-      message: 'This number is not on the Twilio account. Buy it on Twilio, or verify it under Phone Numbers → Verified Caller IDs (Twilio calls the number with a code), then verify again here.',
+      message: 'Not verified yet. If this is your own mobile/landline (Jazz, Zong, Telenor, Ufone, PTCL...), press "Send code": Twilio will call it and you type the code shown here. Otherwise buy the number on Twilio.',
     };
   }
 
@@ -270,6 +479,68 @@ export class PhoneNumbersService {
       `${VAPI_API_BASE}/assistant/${encodeURIComponent(creds.assistantId)}`, { headers, timeout: 10_000 },
     );
     return { ok: true, message: `Vapi number and assistant "${assistant?.name || creds.assistantId}" found.` };
+  }
+
+  private async checkTelnyx(number: string, creds: Record<string, string>) {
+    const headers = { Authorization: `Bearer ${creds.apiKey}` };
+    // filter[phone_number] matches digits only; a leading + returns nothing.
+    const digits = number.replace(/\D/g, '');
+    const { data: owned } = await axios.get(`${TELNYX_API_BASE}/phone_numbers`, {
+      headers, timeout: 10_000, params: { 'filter[phone_number]': digits, 'page[size]': 5 },
+    });
+    if ((owned?.data ?? []).some((n: any) => normalisePhoneNumber(n.phone_number) === number)) {
+      return { ok: true, message: 'Number found on the Telnyx account.' };
+    }
+    const { data: verified } = await axios.get(`${TELNYX_API_BASE}/verified_numbers`, {
+      headers, timeout: 10_000, params: { 'page[size]': 250 },
+    });
+    if ((verified?.data ?? []).some((n: any) => normalisePhoneNumber(n.phone_number) === number && n.verified_at)) {
+      return { ok: true, message: 'Verified caller ID on the Telnyx account.' };
+    }
+    return {
+      ok: false,
+      message: 'Telnyx credentials work, but this number is not on the account yet. If it is your own mobile/landline, press "Send code" and enter the SMS code.',
+    };
+  }
+
+  /**
+   * Logs in to Asterisk's REST interface. Proves the backend can place calls
+   * there; whether the gateway/trunk behind it is registered shows up on the
+   * first test call (Asterisk reports it as a failed dial).
+   */
+  private async checkAsterisk(creds: Record<string, string>) {
+    const ari = this.ariFor(creds);
+    if (!ari) {
+      return { ok: false, message: 'No Asterisk to verify against — enter the ARI URL, username and password, or set ASTERISK_ARI_URL in the backend .env' };
+    }
+    try {
+      const { data } = await axios.get(`${ari.url}/ari/asterisk/info`, {
+        auth: { username: ari.username, password: ari.password }, timeout: 10_000,
+      });
+      const version = data?.system?.version ? ` ${data.system.version}` : '';
+      return {
+        ok: true,
+        message: `Connected to Asterisk${version}. Calls will dial ${creds.dialString}. Make sure the gateway/trunk shows "Avail" in "pjsip show endpoints".`,
+      };
+    } catch (err) {
+      if (err?.response) throw err; // 401/404 → describeProviderError explains it
+      return {
+        ok: false,
+        message: `Cannot reach Asterisk at ${ari.url} (${err.code || err.message}). Is it running (deploy/asterisk) and is http.conf bound to an address the backend can reach?`,
+      };
+    }
+  }
+
+  /** The tenant's own ARI login when they entered one, else the platform's from .env; null when neither. */
+  private ariFor(creds: Record<string, string>): AsteriskAri | null {
+    const url = (creds.ariUrl || this.config.get<string>('ASTERISK_ARI_URL', '') || '').replace(/\/+$/, '');
+    if (!url) return null;
+    const own = !!creds.ariUrl;
+    return {
+      url,
+      username: (own ? creds.ariUsername : '') || this.config.get<string>('ASTERISK_ARI_USERNAME', 'ai-agent'),
+      password: (own ? creds.ariPassword : '') || this.config.get<string>('ASTERISK_ARI_PASSWORD', ''),
+    };
   }
 
   private twilioClientFor(creds: Record<string, string>) {
@@ -328,8 +599,30 @@ export class PhoneNumbersService {
     if (out.accountSid && !/^AC[0-9a-fA-F]{32}$/.test(out.accountSid)) {
       throw new BadRequestException('Twilio Account SID looks wrong — it starts with AC followed by 32 characters');
     }
+    if (provider === 'telnyx' && out.connectionId && !/^[A-Za-z0-9-]{6,64}$/.test(out.connectionId)) {
+      throw new BadRequestException('Call Control application ID looks wrong — copy the numeric ID from Telnyx');
+    }
+    if (out.publicKey && Buffer.from(out.publicKey, 'base64').length !== 32) {
+      throw new BadRequestException('Telnyx public key looks wrong — paste the base64 key from Keys & Credentials → Public Key');
+    }
+    if (out.messagingServiceSid && !/^MG[0-9a-fA-F]{32}$/.test(out.messagingServiceSid)) {
+      throw new BadRequestException('Messaging Service SID looks wrong — it starts with MG followed by 32 characters');
+    }
+    if (out.messagingProfileId && !/^[A-Za-z0-9-]{6,64}$/.test(out.messagingProfileId)) {
+      throw new BadRequestException('Messaging Profile ID looks wrong — copy the ID from Telnyx → Messaging');
+    }
     if (out.byocTrunkSid && !/^BY[0-9a-fA-F]{32}$/.test(out.byocTrunkSid)) {
       throw new BadRequestException('BYOC Trunk SID looks wrong — it starts with BY followed by 32 characters');
+    }
+    if (provider === 'asterisk') {
+      if (!isValidAsteriskDialString(out.dialString ?? '')) {
+        throw new BadRequestException(
+          'Dial string looks wrong — e.g. PJSIP/{national}@gsm-gateway. It needs a technology (PJSIP/), an endpoint and {national}, {e164} or {digits}',
+        );
+      }
+      if (out.ariUrl && !/^https?:\/\/[^\s/?#]+(:\d+)?\/?$/.test(out.ariUrl)) {
+        throw new BadRequestException('ARI URL looks wrong — e.g. http://127.0.0.1:8088 (no path)');
+      }
     }
     return out;
   }

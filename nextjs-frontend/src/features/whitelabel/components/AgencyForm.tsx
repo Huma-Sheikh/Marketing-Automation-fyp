@@ -18,7 +18,7 @@ export function AgencyForm({ form, setField, saving, onSubmit }: AgencyFormProps
     <Card className="p-6 mb-6 border border-neon-teal/20 animate-slide-up">
       <h2 className="font-display font-semibold text-mist-200 mb-5">New White-Label Agency</h2>
       <form onSubmit={onSubmit}>
-        <div className="grid grid-cols-2 gap-4 mb-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
           <div>
             <label className={labelClass}>Agency Name *</label>
             <input type="text" value={form.agencyName} onChange={setField("agencyName")} required
@@ -45,7 +45,7 @@ export function AgencyForm({ form, setField, saving, onSubmit }: AgencyFormProps
           </div>
         </div>
         <button type="submit" disabled={saving}
-          className="btn-press bg-neon-teal/80 hover:bg-neon-teal text-ink-950 px-6 py-2.5 rounded-xl font-display font-bold text-sm transition-all disabled:opacity-50">
+          className="btn-press bg-neon-teal/80 hover:bg-neon-teal text-brand-cloud px-6 py-2.5 rounded-xl font-display font-bold text-sm transition-all disabled:opacity-50">
           {saving ? "Creating..." : "✓ Create Agency"}
         </button>
       </form>

@@ -1,7 +1,11 @@
+# Only nginx (:80) is published to the network. Every other port is bound to
+# 127.0.0.1: the AI services have no authentication and must never be reachable
+# from the internet on a cloud VM. Use an SSH tunnel to reach them for debugging.
 services:
   redis:
     image: redis:7-alpine
-    ports: ["6379:6379"]
+    # Host side is overridable for machines already running Redis on 6379.
+    ports: ["127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -9,13 +13,34 @@ services:
       retries: 5
     restart: unless-stopped
 
+  postgres:
+    image: postgres:16-alpine
+    ports: ["127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-marketing}
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-marketing}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
   nestjs:
     build: ./nestjs-backend
-    ports: ["3001:3001"]
+    # 9093 = AudioSocket: Asterisk (deploy/asterisk, host network) streams answered calls here.
+    ports: ["127.0.0.1:3001:3001", "127.0.0.1:9093:9093"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
     env_file: ./nestjs-backend/.env
     # These override whatever is in .env: inside the compose network the other
     # services are reachable by service name, never by localhost.
     environment:
+      # Local postgres container by default; set DATABASE_URL + DB_SSL=true in
+      # the root .env to point at a hosted database (e.g. Neon) instead.
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-marketing}}
+      DB_SSL: ${DB_SSL:-false}
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       STT_SERVICE_URL: http://stt-tts:8001
@@ -23,21 +48,29 @@ services:
       LEADS_SERVICE_URL: http://leads-service:8002
       BUSINESS_SERVICE_URL: http://business-service:8003
       LLM_SERVICE_URL: http://llm-service:8004
+      # Asterisk runs on the host network: the container reaches its ARI via the
+      # host gateway; Asterisk reaches us on the loopback ports published above.
+      ASTERISK_ARI_URL: http://host.docker.internal:8088
+      AUDIOSOCKET_BIND_HOST: 0.0.0.0
+      AUDIOSOCKET_ADVERTISE_ADDRESS: 127.0.0.1:9093
+      ASTERISK_CALLBACK_URL: http://127.0.0.1:3001/api
     depends_on:
       redis:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     restart: unless-stopped
 
   nextjs:
     build: ./nextjs-frontend
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     env_file: ./nextjs-frontend/.env.local
     depends_on: [nestjs]
     restart: unless-stopped
 
   stt-tts:
     build: ./python-services/stt-tts-service
-    ports: ["8001:8001"]
+    ports: ["127.0.0.1:8001:8001"]
     # models/ holds the Whisper + VITS checkpoints; see the service README.
     volumes: ["./python-services/stt-tts-service/models:/app/models"]
     environment:
@@ -49,22 +82,42 @@ services:
 
   leads-service:
     build: ./python-services/leads-service
-    ports: ["8002:8002"]
+    ports: ["127.0.0.1:8002:8002"]
     # model/ (singular) is what main.py reads — keep the mount in sync with it.
     volumes: ["./python-services/leads-service/model:/app/model"]
+    environment:
+      # live = real-time web search for leads (no demo rows); demo = labelled samples.
+      SCRAPE_MODE: ${SCRAPE_MODE:-live}
+      # Serper.dev key for reliable Google-backed search; empty = free ddgs metasearch (may be blocked).
+      SERPER_API_KEY: ${SERPER_API_KEY:-}
+    # Reap child processes: the ddgs search engines' HTTP workers otherwise leave
+    # zombies under uvicorn (PID 1), and Docker then can't stop the container.
+    init: true
     restart: unless-stopped
 
   business-service:
     build: ./python-services/business-service
-    ports: ["8003:8003"]
+    ports: ["127.0.0.1:8003:8003"]
     environment:
+      # Source chain: Google Places -> Serper Places -> OpenStreetMap (free, no key).
       GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
+      SERPER_API_KEY: ${SERPER_API_KEY:-}
+      # Optional free tiers; DuckDuckGo Maps + OpenStreetMap need no key at all.
+      TOMTOM_API_KEY: ${TOMTOM_API_KEY:-}
+      GEOAPIFY_API_KEY: ${GEOAPIFY_API_KEY:-}
+      HERE_API_KEY: ${HERE_API_KEY:-}
+      # true = labelled demo rows when every live source fails (fake phone numbers).
+      BUSINESS_DEMO_FALLBACK: ${BUSINESS_DEMO_FALLBACK:-false}
     volumes: ["./python-services/business-service/model:/app/model"]
     restart: unless-stopped
 
   llm-service:
     build: ./python-services/llm-service
-    ports: ["8004:8004"]
+    ports: ["127.0.0.1:8004:8004"]
+    # HF_API_KEY / GROQ_API_KEY for script writing; optional, so a missing file is fine.
+    env_file:
+      - path: ./python-services/llm-service/.env
+        required: false
     volumes: ["./python-services/llm-service/models:/app/models"]
     restart: unless-stopped
 
@@ -74,3 +127,6 @@ services:
     volumes: ["./nginx/default.conf:/etc/nginx/conf.d/default.conf"]
     depends_on: [nestjs, nextjs]
     restart: unless-stopped
+
+volumes:
+  postgres-data:

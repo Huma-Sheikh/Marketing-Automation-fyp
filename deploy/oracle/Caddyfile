@@ -1,0 +1,24 @@
+# Caddy gets and renews a free Let's Encrypt certificate for {$DOMAIN}
+# automatically (ports 80 and 443 must be open to the internet).
+
+{$DOMAIN} {
+	encode gzip
+
+	request_body {
+		max_size 12MB
+	}
+
+	# API, Twilio/Telnyx/Vapi/Stripe webhooks and the call-audio WebSocket.
+	# Caddy proxies WebSocket upgrades on its own; long timeouts keep live
+	# calls (up to an hour) and slow AI requests open.
+	@backend path /api/* /audio-stream /audio-stream/*
+	reverse_proxy @backend nestjs:3001 {
+		transport http {
+			read_timeout 1h
+			write_timeout 1h
+		}
+	}
+
+	# Everything else is the Next.js app.
+	reverse_proxy nextjs:3000
+}

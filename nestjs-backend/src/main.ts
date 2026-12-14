@@ -18,8 +18,13 @@ async function bootstrap() {
   // Stripe verifies the webhook signature against the exact bytes it sent, so
   // that route must receive the raw body, not parsed JSON.
   app.use(`/${API_PREFIX}/billing/webhook`, bodyParser.raw({ type: 'application/json' }));
-  app.use(bodyParser.json({ limit: '50mb' }));
-  app.use(bodyParser.urlencoded({ limit: '50mb', extended: true }));
+  // Same for Telnyx: its Ed25519 signature covers the raw bytes.
+  app.use(`/${API_PREFIX}/telnyx/webhook`, bodyParser.raw({ type: '*/*', limit: '1mb' }));
+  // 10 MB covers the largest legitimate body (a lead CSV import sent as JSON)
+  // without letting one request pin hundreds of MB of RAM on a small host.
+  const bodyLimit = config.get<string>('BODY_LIMIT', '10mb');
+  app.use(bodyParser.json({ limit: bodyLimit }));
+  app.use(bodyParser.urlencoded({ limit: bodyLimit, extended: true }));
 
   // FRONTEND_URL covers the direct dev origin; ALLOWED_ORIGINS adds any others
   // (e.g. the nginx origin on :80, or a white-label custom domain).

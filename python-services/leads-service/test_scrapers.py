@@ -279,3 +279,172 @@ class TestScrapedLead:
         for key in ("firstName", "lastName", "email", "phone", "company",
                     "jobTitle", "location", "website", "engagement"):
             assert key in key and key in d
+
+
+# ── search-result parsers (live mode reads titles/snippets, not login-walled pages) ──
+
+class TestParseLinkedInResult:
+    def test_name_title_company_from_dash_separated_title(self):
+        lead = scrapers.parse_linkedin_result({
+            "title": "Ali Khan - Marketing Manager - Daraz | LinkedIn",
+            "href": "https://pk.linkedin.com/in/alikhan",
+            "body": "Location: Lahore · 500+ connections on LinkedIn. Contact ali@daraz.pk",
+        })
+        assert (lead.firstName, lead.lastName) == ("Ali", "Khan")
+        assert lead.jobTitle == "Marketing Manager"
+        assert lead.company == "Daraz"
+        assert lead.location == "Lahore"
+        assert lead.email == "ali@daraz.pk"
+        assert lead.profileUrl == "https://pk.linkedin.com/in/alikhan"
+        assert lead.sourcePlatform == "linkedin"
+
+    def test_job_title_with_at_company_is_split(self):
+        lead = scrapers.parse_linkedin_result({
+            "title": "Sara Ahmed – Head of Growth at Careem – LinkedIn",
+            "href": "https://www.linkedin.com/in/sara", "body": "",
+        })
+        assert lead.jobTitle == "Head of Growth"
+        assert lead.company == "Careem"
+
+    def test_company_falls_back_to_experience_in_snippet(self):
+        lead = scrapers.parse_linkedin_result({
+            "title": "Omar Raza - LinkedIn",
+            "href": "https://www.linkedin.com/in/omar",
+            "body": "Experience: Systems Ltd · Location: Karachi",
+        })
+        assert lead.company == "Systems Ltd"
+
+    def test_non_profile_url_is_rejected(self):
+        assert scrapers.parse_linkedin_result(
+            {"title": "Jobs - LinkedIn", "href": "https://www.linkedin.com/jobs/x", "body": ""}) is None
+
+
+class TestParseHandleResult:
+    def test_x_profile_with_handle_and_followers(self):
+        lead = scrapers.parse_handle_result(
+            {"title": "Jane Doe (@janedoe) / X", "href": "https://x.com/janedoe",
+             "body": "Growth marketer. 12.5K Followers. jane@acme.io"},
+            "twitter", ("x.com/",))
+        assert (lead.firstName, lead.lastName) == ("Jane", "Doe")
+        assert lead.followers == 12500
+        assert lead.profileUrl == "https://x.com/janedoe"
+        assert lead.email == "jane@acme.io"
+
+    def test_instagram_business_page_name_is_company(self):
+        lead = scrapers.parse_handle_result(
+            {"title": "Cafe Aylanto (@cafeaylanto) • Instagram photos and videos",
+             "href": "https://www.instagram.com/cafeaylanto/", "body": "3,400 followers"},
+            "instagram", ("instagram.com",))
+        assert lead.company == "Cafe Aylanto"
+        assert lead.followers == 3400
+
+    def test_facebook_page_without_handle(self):
+        lead = scrapers.parse_handle_result(
+            {"title": "Bundu Khan Restaurant | Lahore - Facebook",
+             "href": "https://www.facebook.com/bundukhan", "body": "Bundu Khan. 1.2M likes"},
+            "facebook", ("facebook.com",))
+        assert lead.company == "Bundu Khan Restaurant"
+        assert lead.followers == 1_200_000
+
+    def test_wrong_domain_is_rejected(self):
+        assert scrapers.parse_handle_result(
+            {"title": "A (@a) / X", "href": "https://example.com/a", "body": ""}, "twitter", ("x.com/",)) is None
+
+
+class TestSearchProvider:
+    def test_serper_used_when_key_set(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(scrapers, "SERPER_API_KEY", "k")
+        monkeypatch.setattr(scrapers, "_serper_search", lambda q, n: calls.append("serper") or [])
+        monkeypatch.setattr(scrapers, "_ddg_search", lambda q, n: calls.append("ddg") or [])
+        scrapers._web_search("q", 5)
+        assert calls == ["serper"]
+        assert scrapers.search_provider() == "serper"
+
+    def test_ddgs_fallback_without_key(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(scrapers, "SERPER_API_KEY", "")
+        monkeypatch.setattr(scrapers, "_ddg_search", lambda q, n: calls.append("ddg") or [])
+        scrapers._web_search("q", 5)
+        assert calls == ["ddg"]
+        assert scrapers.search_provider() == "ddgs"
+
+    def test_linkedin_scrape_dedupes_and_never_fetches_parsed_results(self, monkeypatch):
+        result = {"title": "Ali Khan - CEO - Acme | LinkedIn", "href": "https://www.linkedin.com/in/ali", "body": ""}
+        monkeypatch.setattr(scrapers, "_web_search", lambda q, max_results: [result, dict(result)])
+        monkeypatch.setattr(scrapers, "_get", lambda url: (_ for _ in ()).throw(AssertionError("fetched")))
+        leads = scrapers.scrape_linkedin("ceo", 5)
+        assert len(leads) == 1 and leads[0].company == "Acme"
+
+
+class TestDdgsEngineRotation:
+    """The free fallback must move past engines that block us or ignore site:."""
+
+    def _fake_ddgs(self, monkeypatch, per_engine):
+        import sys, types
+        calls = []
+
+        class FakeDDGS:
+            def __init__(self, timeout=None):
+                pass
+
+            def text(self, query, max_results=10, backend="auto"):
+                calls.append(backend)
+                result = per_engine.get(backend)
+                if isinstance(result, Exception):
+                    raise result
+                return result or []
+
+        monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
+        return calls
+
+    def test_skips_blocked_and_off_site_engines(self, monkeypatch):
+        good = [{"title": "Acme | Lahore - Facebook", "href": "https://www.facebook.com/acme", "body": ""}]
+        calls = self._fake_ddgs(monkeypatch, {
+            "yahoo": RuntimeError("No results found."),
+            "bing": [{"title": "Ad", "href": "https://www.bing.com/aclick?x", "body": ""}],
+            "google": good,
+        })
+        monkeypatch.setattr(scrapers.config, "DDGS_BACKENDS", ("yahoo", "bing", "google", "yandex"))
+        assert scrapers._ddg_search("site:facebook.com acme", 5) == good
+        assert calls == ["yahoo", "bing", "google"]
+
+    def test_all_engines_failing_returns_empty(self, monkeypatch):
+        self._fake_ddgs(monkeypatch, {"yahoo": RuntimeError("blocked")})
+        monkeypatch.setattr(scrapers.config, "DDGS_BACKENDS", ("yahoo",))
+        assert scrapers._ddg_search("site:instagram.com acme", 5) == []
+
+
+class TestGluedTitles:
+    """Engines sometimes append the next result's title; it must not leak into fields."""
+
+    def test_truncation_mark_cuts_neighbour(self):
+        lead = scrapers.parse_linkedin_result({
+            "title": "Mehwash Nisar - Digital Marketing Specialist - SEO, Social ...Ahsan D",
+            "href": "https://pk.linkedin.com/in/mehwash", "body": ""})
+        assert lead.jobTitle == "Digital Marketing Specialist"
+        assert "Ahsan" not in lead.company
+
+    def test_glued_platform_suffix_cuts_neighbour(self):
+        lead = scrapers.parse_linkedin_result({
+            "title": "Susi Pfeiffer - Marketing and Communications | LinkedInOmer Sohail",
+            "href": "https://es.linkedin.com/in/susi", "body": ""})
+        assert lead.jobTitle == "Marketing and Communications"
+        assert "Omer" not in lead.jobTitle + lead.company
+
+    def test_facebook_glued_title(self):
+        lead = scrapers.parse_handle_result(
+            {"title": "Influx.pk | Lahore - FacebookMJ Digital Marketing Agency | Lahore - Fa",
+             "href": "https://www.facebook.com/influxpkofficial/", "body": ""},
+            "facebook", ("facebook.com",))
+        assert lead.company == "Influx.pk"
+
+
+def test_demo_leads_cannot_reach_real_people():
+    """Demo rows use reserved domains and fictional number ranges only."""
+    from app.leads import DEMO_LEADS, build_demo_leads
+    for lead in DEMO_LEADS:
+        domain = lead["email"].split("@", 1)[1]
+        assert domain.split(".")[-2:] in (["example", "com"], ["example", "net"], ["example", "org"]), lead["email"]
+        assert lead["phone"].startswith(("+1212555010", "+1212555011", "+447700900")), lead["phone"]
+    assert all(l["isDemoData"] for l in build_demo_leads("instagram", "q", 7))

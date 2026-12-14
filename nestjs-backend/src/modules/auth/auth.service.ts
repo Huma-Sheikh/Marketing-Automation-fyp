@@ -25,8 +25,15 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
     const user = await this.userRepo.save(this.userRepo.create({ email, passwordHash, businessName }));
-    // Every account starts on the free plan.
-    await this.subRepo.save(this.subRepo.create({ user: { id: user.id }, plan: 'free', status: 'active' }));
+    // Every account starts on the free plan. Without the subscription row the
+    // account could never place a call, so a failure here undoes the user too
+    // (the email stays free to register again).
+    try {
+      await this.subRepo.save(this.subRepo.create({ user: { id: user.id }, plan: 'free', status: 'active' }));
+    } catch (err) {
+      await this.userRepo.delete(user.id).catch(() => undefined);
+      throw err;
+    }
     return this.issueToken(user);
   }
 
@@ -50,6 +57,15 @@ export class AuthService {
 
   private issueToken(user: User) {
     const token = this.jwtService.sign({ sub: user.id, email: user.email });
-    return { token, user: { id: user.id, email: user.email, businessName: user.businessName } };
+    return {
+      token,
+      user: {
+        id: user.id,
+        email: user.email,
+        businessName: user.businessName,
+        // The frontend sends anyone without a finished onboarding to /onboarding.
+        onboardingCompleted: !!user.onboardingCompleted,
+      },
+    };
   }
 }

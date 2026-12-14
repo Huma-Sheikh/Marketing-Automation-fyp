@@ -5,7 +5,7 @@ import { useToast } from "@/providers/ToastProvider";
 import { whitelabelApi } from "../api";
 import type { Agency, AgencyInput } from "../types";
 
-const EMPTY_FORM: AgencyInput = { agencyName: "", customDomain: "", primaryColor: "#2563EB", logoUrl: "" };
+const EMPTY_FORM: AgencyInput = { agencyName: "", customDomain: "", primaryColor: "#0B3048", logoUrl: "" };
 
 /** White-label agencies: list, create form state, and delete. */
 export function useWhitelabel() {

@@ -11,7 +11,7 @@ export default function NewCampaignPage() {
   const { step, error, cancel } = wizard;
 
   return (
-    <div className="max-w-2xl">
+    <div className="max-w-3xl mx-auto">
       <div className="mb-8">
         <button
           onClick={cancel}

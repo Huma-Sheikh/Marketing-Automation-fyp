@@ -15,6 +15,8 @@ type AuthContextValue = {
   login: (email: string, password: string) => Promise<AuthResponse>;
   register: (email: string, password: string, businessName: string) => Promise<AuthResponse>;
   logout: () => void;
+  /** Patch the cached user, e.g. after onboarding completes. */
+  updateUser: (patch: Partial<AuthUser>) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -30,9 +32,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    setTokenState(getToken());
+    const stored = getToken();
+    setTokenState(stored);
     setUser(getStoredUser<AuthUser>());
-    setReady(true);
+    if (!stored) {
+      setReady(true);
+      return;
+    }
+    // Re-read the user from the server so onboarding state is never stale
+    // (e.g. a session cached before onboarding existed, or finished on
+    // another device). Offline? Keep the cached copy rather than block.
+    authApi.me()
+      .then((fresh) => {
+        if (!fresh) return;
+        const next: AuthUser = {
+          id: fresh.id, email: fresh.email, businessName: fresh.businessName,
+          onboardingCompleted: !!fresh.onboardingCompleted,
+        };
+        setStoredUser(next);
+        setUser(next);
+      })
+      .catch(() => {})
+      .finally(() => setReady(true));
+  }, []);
+
+  const updateUser = useCallback((patch: Partial<AuthUser>) => {
+    setUser((current) => {
+      if (!current) return current;
+      const next = { ...current, ...patch };
+      setStoredUser(next);
+      return next;
+    });
   }, []);
 
   const persist = useCallback((data: AuthResponse) => {
@@ -67,8 +97,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ token, user, ready, isAuthenticated: !!token, login, register, logout }),
-    [token, user, ready, login, register, logout],
+    () => ({ token, user, ready, isAuthenticated: !!token, login, register, logout, updateUser }),
+    [token, user, ready, login, register, logout, updateUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

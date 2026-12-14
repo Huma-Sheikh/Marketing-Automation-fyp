@@ -18,7 +18,7 @@ export default function BillingPage() {
       {/* Current plan banner */}
       {sub && (
         <Card className="p-5 mb-8 border border-electric-500/15 animate-fade-in">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-6">
             <div>
               <div className="text-xs text-mist-500 uppercase tracking-widest font-body mb-1">Current Plan</div>
               <div className="font-display font-bold text-xl text-mist-100 capitalize">{currentPlan}</div>
@@ -37,7 +37,7 @@ export default function BillingPage() {
                   <div className="h-1.5 bg-ink-700 rounded-full overflow-hidden">
                     <div className="h-full rounded-full transition-all duration-1000" style={{
                       width: usagePct + "%",
-                      background: usagePct > 80 ? "#EF4444" : usagePct > 60 ? "#F59E0B" : "#10B981",
+                      background: usagePct > 80 ? "#C23B3B" : usagePct > 60 ? "#8F5C00" : "#157A4F",
                     }} />
                   </div>
                 </div>
@@ -54,7 +54,7 @@ export default function BillingPage() {
       )}
 
       {/* Pricing cards */}
-      <div className="grid grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
         {PLANS.map((plan, i) => (
           <PlanCard
             key={plan.id}

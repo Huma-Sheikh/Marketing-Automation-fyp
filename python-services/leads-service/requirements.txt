@@ -15,7 +15,12 @@ joblib==1.4.2
 
 # Public-profile scraping (scrapers.py). Only used when SCRAPE_MODE=live.
 beautifulsoup4==4.12.3
-duckduckgo-search==6.1.7
+# Free web-search fallback when SERPER_API_KEY is unset. ddgs is the successor
+# of duckduckgo-search (whose 6.x line is now bot-blocked by DuckDuckGo); it
+# rotates across several engines (DuckDuckGo, Bing, Brave, Google, ...).
+# primp ships an abi3 manylinux wheel, so no Rust toolchain is needed in the image.
+ddgs==9.16.1
+primp==2.0.1
 
 # Testing
 pytest==7.4.4

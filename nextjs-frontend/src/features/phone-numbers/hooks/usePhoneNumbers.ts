@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getErrorMessage } from "@/lib/http";
 import { useToast } from "@/providers/ToastProvider";
 import { phoneNumbersApi } from "../api";
-import type { PhoneCatalogue, PhoneNumber, PhoneNumberDraft } from "../types";
+import type { OwnNumberChallenge, PhoneCatalogue, PhoneNumber, PhoneNumberDraft } from "../types";
 
 const emptyDraft = (): PhoneNumberDraft => ({ carrier: "", provider: "", number: "", label: "", credentials: {}, stored: {} });
 
@@ -23,6 +23,9 @@ export function usePhoneNumbers() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [busyId, setBusyId] = useState("");
+  /** The own-number verification in progress (one at a time). */
+  const [ownNumber, setOwnNumber] = useState<{ id: string; challenge: OwnNumberChallenge } | null>(null);
+  const [ownCode, setOwnCode] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -101,6 +104,43 @@ export function usePhoneNumbers() {
   };
 
   const verify = (id: string) => act(id, () => phoneNumbersApi.verify(id));
+
+  /** Asks the provider to call (Twilio) or text (Telnyx) the user's own number a code. */
+  const sendOwnCode = async (id: string) => {
+    setBusyId(id);
+    try {
+      const challenge = await phoneNumbersApi.startOwnNumber(id);
+      setOwnCode("");
+      setOwnNumber({ id, challenge });
+    } catch (e) {
+      toast.error(getErrorMessage(e));
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const confirmOwnCode = async () => {
+    if (!ownNumber) return;
+    if (ownNumber.challenge.method === "sms" && !ownCode.trim()) { toast.error("Enter the code you received"); return; }
+    const { id } = ownNumber;
+    setBusyId(id);
+    try {
+      const row = await phoneNumbersApi.confirmOwnNumber(id, ownNumber.challenge.method === "sms" ? ownCode : undefined);
+      if (row.status === "verified") {
+        setOwnNumber(null);
+        toast.success(`${row.number} is verified — your agent can call from it`);
+      } else {
+        toast.error(row.statusMessage || "Not verified yet — finish the call/code and try again");
+      }
+      setNumbers(await phoneNumbersApi.list());
+    } catch (e) {
+      toast.error(getErrorMessage(e));
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const cancelOwnCode = () => setOwnNumber(null);
   const makeDefault = (id: string) => act(id, () => phoneNumbersApi.setDefault(id));
 
   const remove = (n: PhoneNumber) => {
@@ -115,5 +155,6 @@ export function usePhoneNumbers() {
     carrierOf, providerOf, pakistan, international,
     startNew, startEdit, cancelDraft, updateDraft, chooseCarrier, save,
     verify, makeDefault, remove,
+    ownNumber, ownCode, setOwnCode, sendOwnCode, confirmOwnCode, cancelOwnCode,
   };
 }

@@ -23,7 +23,7 @@ jest.mock('twilio', () => ({
 
 const mockCallRepo = { save: jest.fn(), create: jest.fn(d => d), update: jest.fn(), findOne: jest.fn() };
 const mockPhoneNumbers = { resolveDialRoute: jest.fn(), getVapiWebhookSecret: jest.fn() };
-const mockLeadRepo = { update: jest.fn() };
+const mockLeadRepo = { update: jest.fn(), findOne: jest.fn() };
 const mockCampaignRepo = { findOne: jest.fn() };
 const mockUserRepo = { findOne: jest.fn() };
 const mockQueue = { add: jest.fn(), getJobs: jest.fn().mockResolvedValue([]), pause: jest.fn(), resume: jest.fn() };
@@ -31,6 +31,9 @@ const mockQueue = { add: jest.fn(), getJobs: jest.fn().mockResolvedValue([]), pa
 const mockAiService = {
   transcribeAudio: jest.fn(),
   generateResponse: jest.fn(),
+  generateCallScript: jest.fn(),
+  generateCampaignScript: jest.fn(),
+  extractCallData: jest.fn(),
   synthesizeSpeech: jest.fn(),
   qualifyLead: jest.fn(),
 };
@@ -62,6 +65,7 @@ describe('CallingService', () => {
     mockAiService.generateResponse.mockResolvedValue('Sure, happy to help.');
     mockAiService.qualifyLead.mockResolvedValue({ outcome: 'qualified', score: 85, notes: '' });
     mockCampaignRepo.findOne.mockResolvedValue(null);
+    mockCallRepo.findOne.mockResolvedValue(null);
     mockPhoneNumbers.resolveDialRoute.mockResolvedValue(null);
     mockPhoneNumbers.getVapiWebhookSecret.mockResolvedValue(null);
     mockTwilioCreate.mockResolvedValue({ sid: 'CA_TENANT' });
@@ -327,7 +331,7 @@ describe('CallingService', () => {
       await service.handleUtterance('CA1', callerAudio());
 
       expect(mockAiService.generateResponse).toHaveBeenCalledWith(
-        expect.anything(), 150, PROFILE);
+        expect.anything(), 150, PROFILE, null);
     });
 
     it('lets a campaign override the tenant default', async () => {
@@ -340,7 +344,7 @@ describe('CallingService', () => {
       await service.handleUtterance('CA1', callerAudio());
 
       expect(mockAiService.generateResponse).toHaveBeenCalledWith(
-        expect.anything(), 150, override);
+        expect.anything(), 150, override, null);
       expect(mockUserRepo.findOne).not.toHaveBeenCalled();
     });
 
@@ -367,7 +371,7 @@ describe('CallingService', () => {
       await service.handleUtterance('CA1', callerAudio());
 
       expect(mockAiService.generateResponse).toHaveBeenCalledWith(
-        expect.anything(), 150, null);
+        expect.anything(), 150, null, null);
       expect(mockUserRepo.findOne).toHaveBeenCalledTimes(1);
     });
 
@@ -379,7 +383,7 @@ describe('CallingService', () => {
 
       // The caller's turn must still be answered rather than dropped.
       expect(mockAiService.generateResponse).toHaveBeenCalledWith(
-        expect.anything(), 150, null);
+        expect.anything(), 150, null, null);
       expect(audio.length).toBeGreaterThan(0);
     });
   });
@@ -559,6 +563,197 @@ describe('CallingService', () => {
       await service.stopCampaign('c1');
 
       expect(mockQueue.pause).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── per-lead AI script ─────────────────────────────────────────────────────
+
+  describe('per-lead script', () => {
+    const PROFILE = { name: 'Bright Smile Dental', services: ['Whitening'] };
+    const SCRIPT = {
+      opening: 'Hi Ali, Sara from Bright Smile here. Got a minute?',
+      call_goal: 'Book a consult',
+      talking_points: ['Whitening for new patients'],
+    };
+    const LEAD = {
+      id: 'l1', userId: 'u1', firstName: 'Ali', lastName: 'Khan', company: 'Smile Hub', jobTitle: 'Owner',
+      website: 'smilehub.example', sourceplatform: 'google_maps', rawData: { category: 'Dentist', rating: 4.2, nested: {} },
+    };
+
+    it('researches the lead with the tenant profile and returns the LLM script', async () => {
+      mockLeadRepo.findOne.mockResolvedValue(LEAD);
+      mockUserRepo.findOne.mockResolvedValue({ id: 'u1', salesProfile: PROFILE });
+      mockAiService.generateCallScript.mockResolvedValue(SCRIPT);
+
+      const script = await service.prepareCallScript('u1', 'l1', {});
+
+      expect(script).toEqual(SCRIPT);
+      expect(mockLeadRepo.findOne).toHaveBeenCalledWith({ where: { id: 'l1', userId: 'u1' } });
+      expect(mockAiService.generateCallScript).toHaveBeenCalledWith(PROFILE, expect.objectContaining({
+        first_name: 'Ali', company: 'Smile Hub', job_title: 'Owner', website: 'smilehub.example',
+        industry: 'Dentist', notes: expect.stringContaining('rating: 4.2'),
+      }), true, null);
+    });
+
+    it('uses the campaign profile override when there is one', async () => {
+      mockLeadRepo.findOne.mockResolvedValue(LEAD);
+      mockAiService.generateCallScript.mockResolvedValue(SCRIPT);
+      const override = { name: 'Promo Co' };
+
+      await service.prepareCallScript('u1', 'l1', { company: override });
+
+      expect(mockAiService.generateCallScript).toHaveBeenCalledWith(override, expect.anything(), true, null);
+      expect(mockUserRepo.findOne).not.toHaveBeenCalled();
+    });
+
+    it('returns null instead of throwing when the lead is missing or the lookup fails', async () => {
+      mockLeadRepo.findOne.mockResolvedValue(null);
+      await expect(service.prepareCallScript('u1', 'l1')).resolves.toBeNull();
+      mockLeadRepo.findOne.mockRejectedValue(new Error('db down'));
+      await expect(service.prepareCallScript('u1', 'l1')).resolves.toBeNull();
+    });
+
+    it('stores the script on the call record', async () => {
+      mockPhoneNumbers.resolveDialRoute.mockResolvedValue({ provider: 'twilio', phoneNumberId: 'pn1', from: '+1', accountSid: 'AC1', authToken: 't' });
+
+      await service.initiateCall('l1', '+923001234567', 'c1', { userId: 'u1', script: SCRIPT });
+
+      expect(mockCallRepo.save).toHaveBeenCalledWith(expect.objectContaining({ twilioCallSid: 'CA_TENANT', script: SCRIPT }));
+    });
+
+    it('passes the opener to Vapi as the first message', async () => {
+      mockPhoneNumbers.resolveDialRoute.mockResolvedValue({
+        provider: 'vapi', phoneNumberId: 'pn3', from: '+1', apiKey: 'key', vapiPhoneNumberId: 'vp1', assistantId: 'as1',
+      });
+      mockedAxios.post.mockResolvedValue({ data: { id: 'vapi-call-2' } });
+
+      await service.initiateCall('l1', '+14155550199', 'c1', { userId: 'u1', script: SCRIPT });
+
+      expect(mockedAxios.post).toHaveBeenCalledWith(
+        'https://api.vapi.ai/call',
+        expect.objectContaining({ assistantOverrides: { firstMessage: SCRIPT.opening } }),
+        expect.anything(),
+      );
+      expect(mockCallRepo.save).toHaveBeenCalledWith(expect.objectContaining({ providerCallId: 'vapi-call-2', script: SCRIPT }));
+    });
+
+    it('opens the call with the lead-specific opener', async () => {
+      mockCallRepo.findOne.mockResolvedValue({ twilioCallSid: 'CA1', script: SCRIPT });
+      await service.registerStream('CA1', 'l1', 'c1');
+
+      await service.buildGreeting('CA1');
+
+      expect(mockAiService.synthesizeSpeech).toHaveBeenCalledWith(SCRIPT.opening);
+    });
+
+    it('lets an explicit campaign greeting override the AI opener', async () => {
+      mockCallRepo.findOne.mockResolvedValue({ twilioCallSid: 'CA1', script: SCRIPT });
+      mockCampaignRepo.findOne.mockResolvedValue({ id: 'c1', settings: { greeting: 'Custom hello.' } });
+      await service.registerStream('CA1', 'l1', 'c1');
+
+      await service.buildGreeting('CA1');
+
+      expect(mockAiService.synthesizeSpeech).toHaveBeenCalledWith('Custom hello.');
+    });
+
+    it('sends the plan with every turn so replies follow it', async () => {
+      mockCallRepo.findOne.mockResolvedValue({ twilioCallSid: 'CA1', script: SCRIPT });
+      mockAiService.transcribeAudio.mockResolvedValue('Who is this?');
+      await service.registerStream('CA1', 'l1', 'c1');
+      await service.buildGreeting('CA1');
+
+      await service.handleUtterance('CA1', callerAudio());
+
+      expect(mockAiService.generateResponse).toHaveBeenCalledWith(expect.anything(), 150, null, SCRIPT);
+    });
+
+    it('tailors from the campaign script the tenant approved', async () => {
+      mockLeadRepo.findOne.mockResolvedValue(LEAD);
+      mockUserRepo.findOne.mockResolvedValue({ id: 'u1', salesProfile: PROFILE });
+      const callScript = { opening: 'Hi {{firstName}}', collect_fields: [{ key: 'budget', label: 'Budget' }] };
+
+      await service.prepareCallScript('u1', 'l1', { callScript });
+
+      expect(mockAiService.generateCallScript).toHaveBeenCalledWith(PROFILE, expect.anything(), true, callScript);
+    });
+
+    it('drafts the campaign script from the onboarding profile', async () => {
+      mockUserRepo.findOne.mockResolvedValue({ id: 'u1', salesProfile: PROFILE });
+      mockAiService.generateCampaignScript.mockResolvedValue({ opening: 'Hi {{firstName}}' });
+
+      await expect(service.draftCampaignScript('u1')).resolves.toEqual({ opening: 'Hi {{firstName}}' });
+      expect(mockAiService.generateCampaignScript).toHaveBeenCalledWith(PROFILE);
+    });
+  });
+
+  // ─── what gets stored after a call ──────────────────────────────────────────
+
+  describe('post-call data capture', () => {
+    const FIELDS = [{ key: 'budget', label: 'Budget' }, { key: 'appointment', label: 'Appointment' }];
+
+    beforeEach(() => {
+      mockCampaignRepo.findOne.mockResolvedValue({ id: 'c1', userId: 'u1', settings: { callScript: { collect_fields: FIELDS } } });
+      mockUserRepo.findOne.mockResolvedValue({ id: 'u1', salesProfile: { name: 'Bright Smile' } });
+      mockAiService.transcribeAudio.mockResolvedValue('Around 20k, Friday at 3 works');
+      mockAiService.extractCallData.mockResolvedValue({
+        values: { budget: 'Rs 20,000', appointment: 'Friday 3pm' }, summary: 'Booked for Friday.',
+      });
+    });
+
+    it('extracts the campaign collect fields and stores them on the call and the lead', async () => {
+      mockLeadRepo.findOne.mockResolvedValue({ id: 'l1', callData: { decision_maker: { label: 'Decision maker', value: 'Yes' } } });
+      await service.registerStream('CA1', 'l1', 'c1');
+      await service.handleUtterance('CA1', callerAudio());
+
+      await service.handleCallComplete('CA1', 30);
+
+      expect(mockAiService.extractCallData).toHaveBeenCalledWith(
+        expect.stringContaining('Lead: Around 20k'), FIELDS, { name: 'Bright Smile' });
+      expect(mockCallRepo.update).toHaveBeenCalledWith({ twilioCallSid: 'CA1' }, expect.objectContaining({
+        callData: { budget: { label: 'Budget', value: 'Rs 20,000' }, appointment: { label: 'Appointment', value: 'Friday 3pm' } },
+        summary: 'Booked for Friday.',
+      }));
+      // Earlier facts are kept; new ones merged in.
+      expect(mockLeadRepo.update).toHaveBeenCalledWith('l1', expect.objectContaining({
+        status: 'qualified',
+        callData: {
+          decision_maker: { label: 'Decision maker', value: 'Yes' },
+          budget: { label: 'Budget', value: 'Rs 20,000' },
+          appointment: { label: 'Appointment', value: 'Friday 3pm' },
+        },
+        lastCallSummary: 'Booked for Friday.',
+        lastCalledAt: expect.any(Date),
+      }));
+    });
+
+    it('does not overwrite a known fact with a value this call did not cover', async () => {
+      mockLeadRepo.findOne.mockResolvedValue({ id: 'l1', callData: { budget: { label: 'Budget', value: 'Rs 50,000' } } });
+      mockAiService.extractCallData.mockResolvedValue({ values: { budget: null, appointment: null }, summary: 'Short call.' });
+      await service.registerStream('CA1', 'l1', 'c1');
+      await service.handleUtterance('CA1', callerAudio());
+
+      await service.handleCallComplete('CA1', 10);
+
+      expect(mockLeadRepo.update).toHaveBeenCalledWith('l1', expect.objectContaining({
+        callData: { budget: { label: 'Budget', value: 'Rs 50,000' } },
+      }));
+    });
+
+    it('skips extraction when nobody spoke', async () => {
+      await service.registerStream('CA1', 'l1', 'c1');
+      await service.handleCallComplete('CA1', 5);
+      expect(mockAiService.extractCallData).not.toHaveBeenCalled();
+    });
+
+    it('still records the call when extraction fails', async () => {
+      mockAiService.extractCallData.mockResolvedValue(null);
+      await service.registerStream('CA1', 'l1', 'c1');
+      await service.handleUtterance('CA1', callerAudio());
+
+      await service.handleCallComplete('CA1', 12);
+
+      expect(mockCallRepo.update).toHaveBeenCalledWith({ twilioCallSid: 'CA1' }, expect.objectContaining({ status: 'completed' }));
+      expect(mockLeadRepo.update).toHaveBeenCalledWith('l1', { status: 'qualified' });
     });
   });
 });

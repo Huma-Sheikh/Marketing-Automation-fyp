@@ -1,5 +1,6 @@
 "use client";
 import { Alert, Card, PageHeader, SectionTitle, SkeletonList, Spinner } from "@/components/ui";
+import { BusinessProfileCard } from "@/features/company-profile/components/BusinessProfileCard";
 import { PhoneNumbers } from "@/features/phone-numbers/components/PhoneNumbers";
 import { API_INTEGRATIONS, MODEL_LOCATIONS } from "@/features/settings/constants";
 import { useAiHealth } from "@/features/settings/hooks/useAiHealth";
@@ -10,10 +11,11 @@ export default function SettingsPage() {
   const { health, checking, error, refresh } = useAiHealth();
 
   return (
-    <>
-      <PageHeader title="Settings" subtitle="System status and configuration" />
+    <div className="max-w-3xl mx-auto">
+      <PageHeader title="Settings" subtitle="Business profile, calling numbers and system status" />
 
-      <div className="max-w-2xl space-y-6">
+      <div className="space-y-6">
+        <BusinessProfileCard />
         <PhoneNumbers />
 
         {/* AI Services */}
@@ -33,12 +35,12 @@ export default function SettingsPage() {
               <div key={svc} className="flex items-center justify-between px-4 py-3 bg-ink-800/50 rounded-xl border border-ink-600/30">
                 <div className="flex items-center gap-3">
                   <div className="relative w-3 h-3">
-                    <div className="w-3 h-3 rounded-full" style={{ background: st === "healthy" ? "#10B981" : "#EF4444" }} />
-                    {st === "healthy" && <div className="absolute inset-0 rounded-full live-dot" style={{ background: "#10B981" }} />}
+                    <div className="w-3 h-3 rounded-full" style={{ background: st === "healthy" ? "#157A4F" : "#C23B3B" }} />
+                    {st === "healthy" && <div className="absolute inset-0 rounded-full live-dot" style={{ background: "#157A4F" }} />}
                   </div>
                   <span className="text-sm font-body text-mist-200">{svc}</span>
                 </div>
-                <span className="text-xs font-mono" style={{ color: st === "healthy" ? "#10B981" : "#EF4444" }}>{st}</span>
+                <span className="text-xs font-mono" style={{ color: st === "healthy" ? "#157A4F" : "#C23B3B" }}>{st}</span>
               </div>
             ))}
           </div>
@@ -62,7 +64,7 @@ export default function SettingsPage() {
                   <div className="text-xs text-mist-500 font-body mt-0.5">{api.desc}</div>
                 </div>
                 <div className="flex items-center gap-3">
-                  <code className="text-xs font-mono text-ink-500 hidden sm:block">{api.env}</code>
+                  <code className="text-xs font-mono text-mist-500 hidden sm:block">{api.env}</code>
                   <a href={`https://${api.url}`} target="_blank" rel="noreferrer"
                     className="text-xs text-electric-400 hover:text-electric-300 font-body transition-colors">
                     {api.url} →
@@ -93,6 +95,6 @@ export default function SettingsPage() {
           <p className="text-xs text-mist-600 font-body mt-3">Then run: <code className="text-electric-400 font-mono">docker-compose up -d --build</code></p>
         </Card>
       </div>
-    </>
+    </div>
   );
 }

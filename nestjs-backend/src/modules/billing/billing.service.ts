@@ -8,6 +8,11 @@ import {
   ACTIVE_SUBSCRIPTION_STATUSES, PLAN_LIMITS, PLAN_PRICE_ENV, PaidPlan, STRIPE_API_VERSION,
 } from './billing.constants';
 
+/** A real-looking Stripe secret/restricted key, as opposed to an .env.example placeholder. */
+export function isUsableStripeKey(key?: string): boolean {
+  return !!key && /^(sk|rk)_(test|live)_/.test(key) && !/x{4}|placeholder|your/i.test(key);
+}
+
 /** Stripe subscriptions and the per-plan call quota. */
 @Injectable()
 export class BillingService {
@@ -24,7 +29,12 @@ export class BillingService {
   private getStripe() {
     if (this.stripe) return this.stripe;
     const key = this.config.get<string>('STRIPE_SECRET_KEY');
-    if (!key) throw new ServiceUnavailableException('Billing is not configured on this server (STRIPE_SECRET_KEY is missing)');
+    // A missing key and an .env.example placeholder (sk_test_xxxx…, sk_test_placeholder)
+    // mean the same thing: billing is off. Without this check the placeholder reached
+    // Stripe and the user saw a generic 500 instead of a clear "not configured".
+    if (!isUsableStripeKey(key)) {
+      throw new ServiceUnavailableException('Billing is not configured on this server (STRIPE_SECRET_KEY is missing or a placeholder)');
+    }
     const Stripe = require('stripe');
     this.stripe = new Stripe(key, { apiVersion: STRIPE_API_VERSION });
     return this.stripe;
@@ -116,7 +126,30 @@ export class BillingService {
   async canMakeCall(userId: string): Promise<boolean> {
     const sub = await this.subRepo.findOne({ where: { userId } });
     if (!sub || !ACTIVE_SUBSCRIPTION_STATUSES.includes(sub.status)) return false;
+    await this.rollFreePeriod(sub);
     return sub.callsThisMonth < (PLAN_LIMITS[sub.plan]?.calls || 0);
+  }
+
+  /**
+   * Paid plans reset their quota when Stripe bills them (invoice.payment_succeeded).
+   * The free plan is never billed, so it used to keep its count forever: 50
+   * calls and the account could never dial again. It now rolls over monthly.
+   */
+  private async rollFreePeriod(sub: Subscription, now = new Date()) {
+    if (sub.plan !== 'free' || sub.stripeSubscriptionId) return;
+    if (sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) > now) return;
+
+    const periodEnd = new Date(now);
+    periodEnd.setMonth(periodEnd.getMonth() + 1);
+    // No period yet (accounts created before this existed): start one now and
+    // keep the count; an expired period resets it.
+    const reset = !!sub.currentPeriodEnd;
+    await this.subRepo.update({ userId: sub.userId }, {
+      currentPeriodEnd: periodEnd,
+      ...(reset ? { callsThisMonth: 0 } : {}),
+    });
+    if (reset) sub.callsThisMonth = 0;
+    sub.currentPeriodEnd = periodEnd;
   }
 
   async incrementCallCount(userId: string) {

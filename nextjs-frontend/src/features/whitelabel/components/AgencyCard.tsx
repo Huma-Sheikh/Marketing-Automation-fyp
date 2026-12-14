@@ -4,10 +4,10 @@ import type { Agency } from "../types";
 /** One agency row with brand preview, domain, status and delete. */
 export function AgencyCard({ a, onDelete }: { a: Agency; onDelete: (id: string) => void }) {
   return (
-    <div className="card-lift glass rounded-2xl p-5 border border-ink-600/30 flex items-center justify-between">
+    <div className="card-lift glass rounded-2xl p-5 border border-ink-600/30 flex items-center justify-between gap-4">
       <div className="flex items-center gap-4">
         {/* Brand preview */}
-        <div className="w-12 h-12 rounded-xl flex items-center justify-center font-display font-bold text-lg text-white flex-shrink-0"
+        <div className="w-12 h-12 rounded-xl flex items-center justify-center font-display font-bold text-lg text-brand-cloud flex-shrink-0"
           style={{ background: `linear-gradient(135deg, ${a.primaryColor}, ${a.primaryColor}99)`, boxShadow: `0 0 20px ${a.primaryColor}30` }}>
           {a.agencyName.charAt(0).toUpperCase()}
         </div>
@@ -31,7 +31,7 @@ export function AgencyCard({ a, onDelete }: { a: Agency; onDelete: (id: string) 
         <Badge className={a.status === "active" ? "bg-neon-green/15 text-neon-green" : "bg-neon-red/15 text-neon-red"}>
           {a.status}
         </Badge>
-        <button onClick={() => onDelete(a.id)} className="text-ink-500 hover:text-neon-red transition-colors p-2 rounded-xl hover:bg-neon-red/10">
+        <button onClick={() => onDelete(a.id)} className="text-mist-500 hover:text-neon-red transition-colors p-2 rounded-xl hover:bg-neon-red/10">
           <TrashIcon />
         </button>
       </div>

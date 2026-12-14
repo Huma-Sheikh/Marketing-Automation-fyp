@@ -2,11 +2,14 @@
 import json
 import logging
 import re
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from app import models
+from app.cloud import cloud_complete
 from app.config import (
     CHAT_HISTORY_TURNS,
+    CLOUD_CHAT_PROVIDERS,
+    CLOUD_CHAT_TIMEOUT_S,
     CHAT_TEMPERATURE,
     CHAT_TOP_P,
     MAX_CHAT_TOKENS,
@@ -16,7 +19,9 @@ from app.config import (
     QUALIFY_MAX_TRANSCRIPT_CHARS,
     QUALIFY_TEMPERATURE,
 )
-from app.prompts import OUTCOMES, QUALIFY_SYSTEM_PROMPT, SALES_SYSTEM_PROMPT, build_system_prompt, company_to_dict
+from app.prompts import (
+    OUTCOMES, QUALIFY_SYSTEM_PROMPT, SALES_SYSTEM_PROMPT, build_system_prompt, company_to_dict, model_to_dict,
+)
 from app.schemas import ChatRequest
 
 logger = logging.getLogger(__name__)
@@ -57,21 +62,42 @@ def keyword_qualify(transcript: str) -> dict:
     return {"outcome": "contacted", "score": 40}
 
 
+def chat_messages(request: ChatRequest) -> List[dict]:
+    """System prompt (profile + call plan) followed by the recent conversation."""
+    messages: List[dict] = [{
+        "role": "system",
+        "content": build_system_prompt(
+            company_to_dict(request.company), SALES_SYSTEM_PROMPT, model_to_dict(request.call_plan)),
+    }]
+    for msg in request.conversation_history[-CHAT_HISTORY_TURNS:]:
+        messages.append({"role": msg.role, "content": msg.content})
+    return messages
+
+
+def cloud_reply(request: ChatRequest) -> Optional[Tuple[str, str]]:
+    """
+    ``(reply, provider)`` from a cloud model, or None. Only runs when "chat" is
+    opted into CLOUD_LLM_TASKS; otherwise live calls stay on the local model.
+    Same 2-sentence cap as the local reply, so the call sounds the same length.
+    """
+    return cloud_complete(
+        "chat", chat_messages(request), min(request.max_tokens, MAX_CHAT_TOKENS), CHAT_TEMPERATURE,
+        lambda text: clamp_sentences(text.strip()) or None,
+        order=CLOUD_CHAT_PROVIDERS, timeout=CLOUD_CHAT_TIMEOUT_S,
+    )
+
+
 def generate_reply(request: ChatRequest) -> Optional[str]:
     """Generate the next sales-agent turn with the model; None if unavailable, empty or failed."""
     if models.llm is None:
         return None
     try:
-        messages: List[dict] = [{
-            "role": "system",
-            "content": build_system_prompt(company_to_dict(request.company), SALES_SYSTEM_PROMPT),
-        }]
-        for msg in request.conversation_history[-CHAT_HISTORY_TURNS:]:
-            messages.append({"role": msg.role, "content": msg.content})
-        result = models.llm.create_chat_completion(
-            messages=messages,
-            max_tokens=min(request.max_tokens, MAX_CHAT_TOKENS),
-            temperature=CHAT_TEMPERATURE, top_p=CHAT_TOP_P)
+        messages = chat_messages(request)
+        with models.llm_lock:
+            result = models.llm.create_chat_completion(
+                messages=messages,
+                max_tokens=min(request.max_tokens, MAX_CHAT_TOKENS),
+                temperature=CHAT_TEMPERATURE, top_p=CHAT_TOP_P)
         text = clamp_sentences(result["choices"][0]["message"]["content"].strip())
         return text or None
     except Exception as e:
@@ -84,12 +110,13 @@ def model_qualify(transcript: str, fallback_score: int) -> Optional[dict]:
     if models.llm is None:
         return None
     try:
-        result = models.llm.create_chat_completion(
-            messages=[
-                {"role": "system", "content": QUALIFY_SYSTEM_PROMPT},
-                {"role": "user", "content": "Transcript:\n" + transcript[:QUALIFY_MAX_TRANSCRIPT_CHARS]},
-            ],
-            max_tokens=QUALIFY_MAX_TOKENS, temperature=QUALIFY_TEMPERATURE)
+        with models.llm_lock:
+            result = models.llm.create_chat_completion(
+                messages=[
+                    {"role": "system", "content": QUALIFY_SYSTEM_PROMPT},
+                    {"role": "user", "content": "Transcript:\n" + transcript[:QUALIFY_MAX_TRANSCRIPT_CHARS]},
+                ],
+                max_tokens=QUALIFY_MAX_TOKENS, temperature=QUALIFY_TEMPERATURE)
         raw = result["choices"][0]["message"]["content"]
         match = re.search(r"\{.*?\}", raw, re.S)
         if match is None:
