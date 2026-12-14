@@ -87,6 +87,7 @@ describe('BillingService', () => {
       expect(isUsableStripeKey('sk_test_51Habc123')).toBe(true);
       expect(isUsableStripeKey('sk_live_51Habc123')).toBe(true);
       expect(isUsableStripeKey('rk_test_51Habc123')).toBe(true);
+      expect(isUsableStripeKey('rkcs_test_51Habc123')).toBe(true); // Stripe CLI sandbox key
     });
     it('rejects missing keys and .env.example placeholders', () => {
       expect(isUsableStripeKey(undefined)).toBe(false);

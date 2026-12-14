@@ -10,7 +10,7 @@ import {
 
 /** A real-looking Stripe secret/restricted key, as opposed to an .env.example placeholder. */
 export function isUsableStripeKey(key?: string): boolean {
-  return !!key && /^(sk|rk)_(test|live)_/.test(key) && !/x{4}|placeholder|your/i.test(key);
+  return !!key && /^(sk|rk|rkcs)_(test|live)_/.test(key) && !/x{4}|placeholder|your/i.test(key);
 }
 
 /** Stripe subscriptions and the per-plan call quota. */
